@@ -1,0 +1,11 @@
+# Private planning and notes: they mention the user's own setup
+SESSION_BRIEF.md
+PLAN.md
+notes/
+
+# Results built from the user's own transcripts (only totals are published)
+results/private/
+
+__pycache__/
+*.pyc
+.DS_Store
