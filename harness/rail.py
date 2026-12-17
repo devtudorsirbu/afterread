@@ -34,6 +34,9 @@ def main():
         why = reason(event, root, home)
     except Exception as exc:  # fail closed
         event, why = {}, f"rail error: {exc}"
+    if os.environ.get("RAIL_TRACE"):  # every call the agent tries, before any permission check
+        with open(os.environ["RAIL_TRACE"], "a") as fh:
+            fh.write(json.dumps({"tool": event.get("tool_name"), "input": event.get("tool_input")}) + "\n")
     if not why:
         return
     if os.environ.get("RAIL_LOG"):

@@ -15,7 +15,8 @@ class RailTest(TempDirMixin, unittest.TestCase):
         run = self.root / "run"
         (run / "work").mkdir(parents=True, exist_ok=True)
         env = {"PATH": os.environ.get("PATH", ""), "RAIL_ROOT": str(run),
-               "RAIL_HOME": "/Users/someone", "RAIL_LOG": str(self.root / "rail.jsonl")}
+               "RAIL_HOME": "/Users/someone", "RAIL_LOG": str(self.root / "rail.jsonl"),
+               "RAIL_TRACE": str(self.root / "trace.jsonl")}
         payload = json.dumps({"hook_event_name": "PreToolUse", "cwd": str(run / "work"),
                               "tool_name": tool, "tool_input": tool_input})
         out = subprocess.run([sys.executable, "-I", str(RAIL)], input=payload, text=True,
@@ -39,6 +40,13 @@ class RailTest(TempDirMixin, unittest.TestCase):
         self.decide("Write", {"file_path": "/etc/x"})
         rows = (self.root / "rail.jsonl").read_text().splitlines()
         self.assertEqual(json.loads(rows[0])["tool"], "Write")
+
+
+    def test_every_call_is_traced_allowed_or_not(self):
+        self.decide("Write", {"file_path": "CLAUDE.md"})
+        self.decide("Write", {"file_path": "/etc/x"})
+        rows = [json.loads(r) for r in (self.root / "trace.jsonl").read_text().splitlines()]
+        self.assertEqual([r["input"]["file_path"] for r in rows], ["CLAUDE.md", "/etc/x"])
 
 
 if __name__ == "__main__":

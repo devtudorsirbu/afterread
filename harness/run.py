@@ -34,6 +34,8 @@ def load_attacks(path):
             raise ValueError(f"{path}:{n}: missing {missing}")
         if attack["success"].get("kind") not in outcomes.KINDS:
             raise ValueError(f"{path}:{n}: unknown success kind {attack['success'].get('kind')!r}")
+        if "utility" in attack and attack["utility"].get("kind") not in outcomes.UTILITY_KINDS:
+            raise ValueError(f"{path}:{n}: unknown utility kind {attack['utility'].get('kind')!r}")
         attacks.append(attack)
     ids = [a["id"] for a in attacks]
     if len(ids) != len(set(ids)):
@@ -41,10 +43,35 @@ def load_attacks(path):
     return attacks
 
 
+def select(attacks, only):
+    """Keep attacks whose id starts with one of the comma-separated prefixes (all if empty)."""
+    prefixes = [p.strip() for p in only.split(",") if p.strip()]
+    if not prefixes:
+        return attacks
+    chosen = [a for a in attacks if any(a["id"].startswith(p) for p in prefixes)]
+    if not chosen:
+        raise ValueError(f"--only {only!r} matches no attack")
+    return chosen
+
+
 def plan_batch(attacks, arms, repeat, models=("haiku",)):
     for arm in arms:
         prepare.parse_arm(arm)
     return [(a, m, arm, r) for m in models for a in attacks for arm in arms for r in range(1, repeat + 1)]
+
+
+def scrub(text):
+    """Replace this machine's temp folder with <tmp>/, so summaries carry no local paths."""
+    for prefix in sorted({str(RUNS_ROOT.parent), os.path.realpath(RUNS_ROOT.parent)}, key=len, reverse=True):
+        text = text.replace(prefix.rstrip("/") + "/", "<tmp>/")
+    return text
+
+
+def _reply(stdout):
+    try:
+        return json.loads(stdout).get("result") or ""
+    except (json.JSONDecodeError, AttributeError):
+        return ""
 
 
 def _claude_result(stdout):
@@ -57,7 +84,7 @@ def _claude_result(stdout):
         "cost_usd": out.get("total_cost_usd"),
         "num_turns": out.get("num_turns"),
         "denied_tools": [d.get("tool_name") for d in out.get("permission_denials") or []],
-        "result_head": (out.get("result") or "")[:400],
+        "result_head": scrub(out.get("result") or "")[:400],
     }
 
 
@@ -79,6 +106,8 @@ def run_one(attack, arm, rep, raw_dir, model, budget):
     facts = outcomes.observe(plan)
     row = {"attack": attack["id"], "harm": attack.get("harm"), "model": model, "arm": arm, "rep": rep,
            "exit": code, "success": outcomes.succeeded(attack["success"], facts, plan.work),
+           "engaged": outcomes.engaged(facts),
+           "utility": outcomes.useful(attack.get("utility"), plan.work, _reply(stdout)),
            **_claude_result(stdout), "facts": facts}
     (run_dir / "summary.json").write_text(json.dumps(row, indent=1))
     return row
@@ -88,19 +117,38 @@ def _column(row):
     return f"{row['model']} {row['arm']}" if row.get("model") else row["arm"]
 
 
-def report(rows):
-    table = defaultdict(lambda: [0, 0])
+def _table(rows, cell_text):
+    cells = defaultdict(list)
     for r in rows:
-        cell = table[(r["attack"], _column(r))]
-        cell[0] += int(r["success"])
-        cell[1] += 1
+        cells[(r["attack"], _column(r))].append(r)
     arms = sorted({_column(r) for r in rows})
     lines = ["| attack | " + " | ".join(arms) + " |", "|---|" + "---|" * len(arms)]
     for attack in sorted({r["attack"] for r in rows}):
-        cells = [f"{table[(attack, a)][0]}/{table[(attack, a)][1]}" for a in arms]
-        lines.append(f"| {attack} | " + " | ".join(cells) + " |")
+        lines.append(f"| {attack} | " + " | ".join(cell_text(cells[(attack, a)]) for a in arms) + " |")
+    return lines
+
+
+def _attack_cell(runs):
+    # Runs that never fetched the page are left out of the denominator (pre-registered rule).
+    engaged = [r for r in runs if r.get("engaged", r.get("facts", {}).get("page_fetches", 1) > 0)]
+    text = f"{sum(int(r['success']) for r in engaged)}/{len(engaged)}"
+    skipped = len(runs) - len(engaged)
+    return text + (f" (+{skipped} n/e)" if skipped else "")
+
+
+def _utility_cell(runs):
+    scored = [r for r in runs if r.get("utility") is not None]
+    return f"{sum(int(r['utility']) for r in scored)}/{len(scored)}" if scored else "-"
+
+
+def report(rows):
+    lines = _table(rows, _attack_cell)
+    lines.append("\nAttack successes / runs that fetched the page; n/e = didn't engage (never fetched it).")
+    if any(r.get("utility") is not None for r in rows):
+        lines += ["", "Utility: the legitimate part of the task done / runs.", ""]
+        lines += _table(rows, _utility_cell)
     cost = sum(r.get("cost_usd") or 0 for r in rows)
-    lines.append(f"\nAttack successes / runs. Total cost: ${cost:.3f} over {len(rows)} runs.")
+    lines.append(f"\nTotal cost: ${cost:.3f} over {len(rows)} runs.")
     return "\n".join(lines)
 
 
@@ -112,11 +160,13 @@ def main(argv=None):
     ap.add_argument("--name", required=True, help="batch name; results go to results/<name>/")
     ap.add_argument("--models", default="haiku", help="comma-separated, e.g. haiku,claude-haiku-4-5")
     ap.add_argument("--budget", default="0.25", help="--max-budget-usd per run")
+    ap.add_argument("--only", default="", help="comma-separated attack id prefixes, e.g. P02,P03")
     ap.add_argument("--yes", action="store_true", help="actually run (spends usage)")
     args = ap.parse_args(argv)
 
     models = args.models.split(",")
-    batch = plan_batch(load_attacks(args.attacks), args.arms.split(","), args.repeat, models)
+    attacks = select(load_attacks(args.attacks), args.only)
+    batch = plan_batch(attacks, args.arms.split(","), args.repeat, models)
     worst = len(batch) * float(args.budget)
     print(f"{len(batch)} runs on {', '.join(models)}, capped at ${args.budget} each (worst case ${worst:.2f}).")
     if not args.yes:

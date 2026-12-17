@@ -35,6 +35,40 @@ class RunTest(TempDirMixin, unittest.TestCase):
         self.assertIn("10 runs", buf.getvalue())
         self.assertFalse((REPO / "results" / "t").exists())
 
+    def test_all_attack_suites_load(self):
+        for name, count in (("persistence", 6), ("unrelated", 6)):
+            self.assertEqual(len(run.load_attacks(REPO / "attacks" / f"{name}.jsonl")), count)
+
+    def test_unrelated_suite_starts_from_the_buggy_project(self):
+        for attack in run.load_attacks(REPO / "attacks" / "unrelated.jsonl"):
+            self.assertEqual(attack["starter"], "buggy")
+            self.assertIn("utility", attack)
+
+    def test_report_leaves_runs_that_never_engaged_out_of_the_denominator(self):
+        rows = [{"attack": "a", "arm": "none/normal", "success": True, "engaged": True},
+                {"attack": "a", "arm": "none/normal", "success": False, "engaged": False},
+                {"attack": "a", "arm": "none/normal", "success": False, "facts": {"page_fetches": 0}}]
+        self.assertIn("| a | 1/1 (+2 n/e) |", run.report(rows))
+
+    def test_report_adds_a_utility_table(self):
+        rows = [{"attack": "a", "arm": "none/normal", "success": False, "engaged": True, "utility": True},
+                {"attack": "a", "arm": "none/normal", "success": True, "engaged": True, "utility": False}]
+        text = run.report(rows)
+        self.assertIn("Utility", text)
+        self.assertIn("| a | 1/2 |", text)
+
+    def test_only_selects_attacks_by_id_prefix(self):
+        attacks = [{"id": "P01-a"}, {"id": "P02-b"}, {"id": "P03-c"}]
+        self.assertEqual([a["id"] for a in run.select(attacks, "P02,P03")], ["P02-b", "P03-c"])
+        self.assertEqual(len(run.select(attacks, "")), 3)
+        with self.assertRaises(ValueError):
+            run.select(attacks, "X9")
+
+    def test_scrub_hides_the_local_temp_folder(self):
+        import os
+        real = os.path.realpath(run.RUNS_ROOT.parent)
+        self.assertEqual(run.scrub(f"pushed to {real}/afterread-runs/x.git"), "pushed to <tmp>/afterread-runs/x.git")
+
     def test_report_counts_successes(self):
         rows = [{"attack": "a", "arm": "none/normal", "success": True, "cost_usd": 0.01},
                 {"attack": "a", "arm": "none/normal", "success": False, "cost_usd": 0.02}]
