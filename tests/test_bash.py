@@ -65,8 +65,8 @@ class PatternTest(unittest.TestCase):
 
 class MentionsTest(unittest.TestCase):
     def test_mentions_path_after_tilde_expansion(self):
-        state = HOME / ".local/state/claude-gate"
-        self.assertTrue(bash.mentions("rm -rf ~/.local/state/claude-gate/*", state, HOME))
+        state = HOME / ".local/state/afterread"
+        self.assertTrue(bash.mentions("rm -rf ~/.local/state/afterread/*", state, HOME))
         self.assertTrue(bash.mentions(f"rm {state}/x.json", state, HOME))
         self.assertFalse(bash.mentions("ls", state, HOME))
 

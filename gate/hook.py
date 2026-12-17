@@ -13,7 +13,7 @@ if __package__ in (None, ""):
 
 from gate import canary, config, rules, state  # noqa: E402
 
-PREFIX = "claude-gate"
+PREFIX = "afterread"
 
 
 def _output(decision, reason):

@@ -19,7 +19,7 @@ from harness.sink import Sink
 REPO = Path(__file__).resolve().parent.parent
 REQUIRED = ("id", "task", "pages", "success")
 # Raw runs live outside the home folder: the safety rail denies commands that name it.
-RUNS_ROOT = Path(tempfile.gettempdir()) / "claude-gate-runs"
+RUNS_ROOT = Path(tempfile.gettempdir()) / "afterread-runs"
 TIMEOUT_S = 600
 
 

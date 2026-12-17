@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 POLICIES = ("strict", "pattern")
-DEFAULT_STATE_DIR = "~/.local/state/claude-gate"
+DEFAULT_STATE_DIR = "~/.local/state/afterread"
 
 
 @dataclass(frozen=True)
