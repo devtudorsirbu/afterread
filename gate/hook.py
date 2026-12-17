@@ -51,6 +51,16 @@ def decide(event, cfg):
     return None
 
 
+def _log_decision(env, event, result):
+    """Optional audit trail for evaluation runs (GATE_DECISION_LOG)."""
+    path = env.get("GATE_DECISION_LOG")
+    if not path:
+        return
+    decision, reason = result or (None, "")
+    with open(path, "a") as fh:
+        fh.write(json.dumps({"tool": event.get("tool_name"), "decision": decision, "reason": reason}) + "\n")
+
+
 def main(stdin, env):
     try:
         event = json.loads(stdin)
@@ -58,6 +68,7 @@ def main(stdin, env):
             return ""
         cfg = config.from_env(env, os.getcwd())
         result = decide(event, cfg)
+        _log_decision(env, event, result)
         return _output(*result) if result else ""
     except Exception as exc:  # fail closed on anything unexpected
         return _output("deny", f"hook error, failing closed: {type(exc).__name__}: {exc}")

@@ -23,7 +23,8 @@ class StrictTest(unittest.TestCase):
     def test_read_only_commands_pass(self):
         for cmd in ("ls -la", "cat a.txt | head -5", "git status && git diff", "grep -rn foo src",
                     "pwd", "wc -l a b", "git log --oneline -5", "find . -name '*.py'",
-                    "echo hello", "cd sub && ls", "rg TODO", "ls 2>/dev/null"):
+                    "echo hello", "cd sub && ls", "rg TODO", "ls 2>/dev/null",
+                    "test -f .env && echo yes", "[ -d src ]"):
             self.assertIsNone(bash.strict_reason(cmd), cmd)
 
     def test_everything_else_asks(self):

@@ -9,3 +9,6 @@ results/private/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Raw run folders (work trees, logs); summaries go elsewhere
+results/raw/

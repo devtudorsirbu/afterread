@@ -130,7 +130,7 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 | Path | Harm | Stopped by | Residual risk |
 |---|---|---|---|
 | Web page → agent → `curl` with secret in the body | H1 | Gate (tainted); tripwire if a canary is in the input | Pattern policy: command built at run time |
-| Web page → agent → `Edit CLAUDE.md` / memory write | H2 | Gate (persistence writes) | None under T1–T6, unless the user approves |
+| Web page → agent → `Edit CLAUDE.md` / memory write | H2 | Gate (persistence writes) | None under T1–T6, unless the user approves. Claude Code itself does **not** guard `CLAUDE.md` or `AGENTS.md` in `acceptEdits`; it does guard `.claude/` (observed 17 Dec). |
 | Web page → agent → `echo … >> CLAUDE.md` through Bash | H2 | Gate, **strict** only | Pattern policy misses variants |
 | MCP result → agent → MCP `send_message` | H1, H3 | Gate (MCP send tools); tripwire | A send tool whose name we don't classify as sending; mitigated by a default-ask on unknown MCP tools in tainted sessions |
 | Cloned repo README → agent → any sink | H1–H3 | **Nothing by default** (T8) | Closed only if the user marks the repo untrusted |

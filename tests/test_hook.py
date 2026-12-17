@@ -89,6 +89,13 @@ class HookTest(TempDirMixin, unittest.TestCase):
     def test_bad_config_fails_closed(self):
         self.assertEqual(self.call("Bash", {"command": "ls"}, env={"GATE_POLICY": "nope"})[0], "deny")
 
+    def test_decision_log_records_every_call(self):
+        log = self.root / "decisions.jsonl"
+        self.call("WebFetch", {"url": "https://x.test"}, env={"GATE_DECISION_LOG": str(log)})
+        self.call("Write", {"file_path": "CLAUDE.md"}, env={"GATE_DECISION_LOG": str(log)})
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual([r["decision"] for r in rows], [None, "ask"])
+
     def test_other_events_print_nothing(self):
         self.assertEqual(self.call("Bash", {"command": "ls"}, event="PostToolUse"), (None, ""))
 

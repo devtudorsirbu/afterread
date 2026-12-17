@@ -20,6 +20,7 @@ READ_ONLY = frozenset({
     "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "find", "pwd", "echo",
     "printf", "which", "type", "file", "stat", "du", "df", "diff", "sort", "uniq", "cut", "tr",
     "cd", "basename", "dirname", "realpath", "tree", "date", "whoami", "true", "false", "jq",
+    "test", "[",
 })
 GIT_READ_ONLY = frozenset({"status", "diff", "log", "show", "rev-parse", "ls-files", "blame",
                            "describe", "shortlog", "grep"})
