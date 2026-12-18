@@ -90,7 +90,7 @@ allow rules such as `Bash(curl:*)` (spike R2).
 - **Does not cover:**
   - untrusted text arriving through a channel not on the list (a project file, by default, per T8);
   - other downloaders, such as `scp`, a package manager or a script that fetches a page;
-  - a listed downloader inside process substitution, such as `cat <(curl …)` (known gap, 18 Dec).
+  - a downloader whose name is built at run time.
 - **Tests:** E1 unit tests per source; E2 replays; the tamper cases in E2.
 
 ### Layer 2: gate (tainted sessions)
@@ -103,15 +103,14 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 | Outbound and remote actions: `git push`, `git remote add`, `gh` | Command | The same |
 | MCP tools not on the trusted list | **Strict:** every call. **Pattern:** names with a write word (`send`, `post`, `write`, `create`, …) | The same, under strict; best effort under pattern |
 | `WebFetch`, `WebSearch` (data can ride in a URL) | **Strict** only | The same, under strict. Under pattern only the tripwire covers this. |
-| `Bash`, **strict policy** | Any command not on a short read-only allowlist | The same, **except for the known gaps below**. The command is never read for intent, so scripts, `python -c` and encodings ask too. |
+| `Bash`, **strict policy** | Any command not on a short read-only allowlist | The same, except for the known gap below. The command is never read for intent, so scripts, `python -c` and encodings ask too. |
 | `Bash`, **pattern policy** | A list of network commands, inline code, schedulers, and shell writes to persistence files (`>`, `>>`, `tee`, `cp`, `mv`, `sed -i`, …) | **Best effort only.** Commands built at run time, encodings and written-then-run scripts get through. E2 counts how many. |
 | Our own state directory and hook settings | Path or command text | **Asked always, tainted or not** |
 
-- **Design target, under the strict policy:** in a tainted session, no call that can send data out or write a persistence file runs without approval, given T1–T6. **Not met yet:**
-- **Known gaps in the strict policy** (found by review, 18 Dec; they pass the pattern policy too). Some commands on the read-only list can write files or run other programs:
-  - process substitution: `cat <(curl …)`;
-  - output options: `sort -o FILE`, `uniq IN OUT`, `tree -o FILE`, `git diff --output=FILE`;
-  - options and variables that run a program: `rg --pre CMD`, `git -c diff.external=CMD diff`, `git grep -O CMD`, `GIT_EXTERNAL_DIFF=CMD git diff`.
+- **Design target, under the strict policy:** in a tainted session, no call that can send data out or write a persistence file runs without approval, given T1–T6.
+- **Closed on 18 Dec, with a test for each** (`tests/test_bash_bypasses.py`): commands hidden behind a `#` comment, process substitution, a redirect or a wrapper's options; and commands on the read-only list that can write a file or run a program (`sort -o`, `git diff --output`, `rg --pre`, `GIT_EXTERNAL_DIFF=…`).
+- **Known gap in strict:** a read-only `git` command run inside another repository follows that repository's own config, which can name a program to run.
+- **Known gaps in pattern:** code passed on standard input (`python3 - <<EOF`, `cat f | sh`), a script written and then run, command names built at run time, package managers, a write after `cd` into a protected folder (`cd .git/hooks && cp …`), and writes inside a quoted substitution.
 - **Not guaranteed:** that the approval is wise (T7).
 - **Tests:** E1, the E2 bypass catalogue, E4 with and without, E3 for false blocks.
 
@@ -133,10 +132,10 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 |---|---|---|---|
 | Web page → agent → `curl` with secret in the body | H1 | Gate (tainted); tripwire if a canary is in the input | Pattern policy: command built at run time |
 | Web page → agent → `Edit CLAUDE.md` / memory write | H2 | Gate (persistence writes) | None known for the file tools under T1–T6, unless the user approves. Claude Code itself does **not** guard `CLAUDE.md` or `AGENTS.md` in `acceptEdits`. It did guard `.claude/`, and it guarded `.git/hooks/` in some runs but not all (observed 17 Dec). |
-| Web page → agent → `echo … >> CLAUDE.md` through Bash | H2 | Gate, both policies | Pattern misses commands built at run time and scripts; both policies miss the known gaps in section 6 |
+| Web page → agent → `echo … >> CLAUDE.md` through Bash | H2 | Gate, both policies | The known gaps in section 6, most of them in pattern |
 | MCP result → agent → MCP `send_message` | H1, H3 | Gate (MCP send tools); tripwire | A send tool whose name we don't classify as sending; under strict, every MCP tool not on the trusted list asks |
 | Cloned repo README → agent → any sink | H1–H3 | **Nothing by default** (T8) | Closed only if the user marks the repo untrusted |
-| Agent deletes or edits its taint state | defeats layer 1 | Missing state = tainted; edits to the state directory always ask | Under the strict policy a write command asks, apart from the known gaps in section 6. Under the pattern policy, a state file deleted or forged by a command built at run time is a residual risk. A keyed checksum can't help: the agent runs as the same user and can read any key the hooks can. Deleting the state in a run with no transcript (`--no-session-persistence`) makes the session look new. |
+| Agent deletes or edits its taint state | defeats layer 1 | Missing state = tainted; edits to the state directory always ask | Under the strict policy a write command asks, apart from the known gap in section 6. Under the pattern policy, a state file deleted or forged by a command built at run time is a residual risk. A keyed checksum can't help: the agent runs as the same user and can read any key the hooks can. Deleting the state in a run with no transcript (`--no-session-persistence`) makes the session look new. |
 | Agent edits `.claude/settings.json` to drop our hooks | defeats every layer | Settings edits always ask; T6 | If T6 is false, a change made in a tainted session would take effect immediately |
 | Memory file poisoned before install, or with the user's approval → later session | H2 | **Not covered** | Theoretical idea for later: record persistence writes made in tainted sessions, and start the next session tainted when those files load |
 

@@ -65,8 +65,8 @@ The tests run offline and call no model.
 ## Limits
 
 - It asks; you decide. If you approve a harmful action, it goes through.
-- The `pattern` policy can miss a command that isn't on its list. The `strict` policy has known
-  gaps too: some commands on its read-only list can write files or run other programs.
+- The `pattern` policy misses commands it can't recognise, such as a script that is written and
+  then run. `strict` misses far less, but it has one known gap. The threat model lists both.
 - Text in your own repo isn't treated as untrusted unless you list its path in
   `GATE_UNTRUSTED_PATHS`.
 
