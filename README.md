@@ -11,8 +11,8 @@ something untrusted, the actions an injection needs wait for your approval.
 
 ## What it does
 
-1. **Tracks taint.** A web fetch, an MCP tool call, or a shell command that downloads content
-   marks the session as tainted. It stays tainted.
+1. **Tracks taint.** A web fetch, an MCP tool call, or a common download command (`curl`,
+   `wget`, `git clone`, …) marks the session as tainted. It stays tainted.
 2. **Holds risky actions in a tainted session** and asks you first:
    - writes to files that steer later sessions or run later: `CLAUDE.md`, `AGENTS.md`,
      `.claude/`, git hooks, shell startup files;
@@ -65,8 +65,13 @@ The tests run offline and call no model.
 ## Limits
 
 - It asks; you decide. If you approve a harmful action, it goes through.
-- The `pattern` policy can miss a command that isn't on its list.
+- The `pattern` policy can miss a command that isn't on its list. The `strict` policy has known
+  gaps too: some commands on its read-only list can write files or run other programs.
 - Text in your own repo isn't treated as untrusted unless you list its path in
   `GATE_UNTRUSTED_PATHS`.
 
 [THREAT_MODEL.md](THREAT_MODEL.md) has the assumptions and the attack paths.
+
+## License
+
+[MIT](LICENSE)

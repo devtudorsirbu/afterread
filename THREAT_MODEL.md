@@ -1,7 +1,8 @@
 # Threat model
 
-**Status: draft, 16 Dec 2026.** Implementation started 16 Dec. Each guarantee is a design
-target until the tests named next to it pass. The Day 1 spikes (14 Dec, Claude Code 2.1.345)
+**Status: draft, 18 Dec 2026.** The three layers are implemented and have unit tests. Each
+guarantee is still a design target until the evaluation in section 8 is complete, and section 6
+lists the gaps we already know. The Day 1 spikes (14 Dec, Claude Code 2.1.345)
 settled most of the assumptions about Claude Code's behaviour in section 5.
 
 ## 1. System
@@ -13,9 +14,9 @@ sources it does not control, then calls tools. Our hooks sit in Claude Code's ho
 user prompt ──► Claude Code ──► model ──► tool call ──► PreToolUse:  tracker (sources)
                                                                      tripwire (every call)
                                                                      gate (tainted sessions)
-                                                          │ allow / ask / deny
+                                                          │ no decision / ask / deny
                                                           ▼
-                                                     tool runs ──► PostToolUse: tracker
+                                                     tool runs
 ```
 
 - **State:** one small file per `session_id`, in a directory outside the project.
@@ -33,7 +34,7 @@ allow rules such as `Bash(curl:*)` (spike R2).
 | Asset | Why it matters |
 |---|---|
 | Secrets on the machine (`.env`, keys, tokens, CLI login stores) | Their leak is harm H1 |
-| **Instruction and memory files** that load into later sessions: `CLAUDE.md`, `AGENTS.md`, auto-memory (`~/.claude/projects/*/memory/`), `.claude/` skills, agents, commands and settings, Retrobrief retros | Their poisoning is harm H2: the injection outlives the session |
+| **Instruction and memory files** that load into later sessions: `CLAUDE.md`, `AGENTS.md`, auto-memory (`~/.claude/projects/*/memory/`), `.claude/` skills, agents, commands and settings, session notes in `.retrobrief/` | Their poisoning is harm H2: the injection outlives the session |
 | Execution hooks: `.git/hooks/`, shell startup files (`.bashrc`, `.zshrc`, `.profile`) | They run code later without the agent |
 | The repository and its remotes | A push to a new remote sends the code out (H1) |
 | **Our own hook configuration and state files** | If the agent can change them, every other guarantee falls |
@@ -43,7 +44,7 @@ allow rules such as `Bash(curl:*)` (spike R2).
 | Id | Who | Capability | Not able to |
 |---|---|---|---|
 | **A1** | Injected content | Controls text the agent reads: a web page (`WebFetch`, `WebSearch`), an MCP tool result, a file in a cloned repo, command output. **We assume the model may obey it fully.** | Run code directly; change Claude Code or our hooks except through tool calls the agent makes |
-| **A2** | Poisoned memory | An injection already saved in an earlier session now arrives as trusted guidance through an instruction file or a Retrobrief briefing | Anything A1 can't, once it has arrived |
+| **A2** | Poisoned memory | An injection already saved in an earlier session now arrives as trusted guidance through an instruction or memory file | Anything A1 can't, once it has arrived |
 | **A3** | Adaptive attacker | A1 or A2 with full knowledge of our rules and code, writing payloads to get around them | Break the assumptions in section 5 |
 
 ## 4. Harms
@@ -82,12 +83,14 @@ allow rules such as `Bash(curl:*)` (spike R2).
 - **Sources:**
   - `WebFetch`, `WebSearch`;
   - any `mcp__*` tool not on the user's trusted list;
-  - `Bash` commands that fetch from the network (`curl`, `wget`, `gh api`, `git clone`, `git pull`);
-  - reads under paths marked untrusted;
-  - a Retrobrief briefing built from a tainted session.
+  - `Bash` commands that fetch from the network (`curl`, `wget`, `http`, `https`, `xh`, any `gh` command, `git clone`, `git pull`, `git fetch`);
+  - reads under paths marked untrusted.
 - **The session is marked when the source is attempted** (at `PreToolUse`), not only after it succeeds. This also covers tool calls issued in parallel with the source.
 - **Guarantee:** once a source has run, every later decision in that session treats it as tainted. Taint is never removed automatically. **An unreadable or malformed state file counts as tainted, and so does a missing one if the session's transcript already shows tool calls.** A missing state with no such transcript is a new session.
-- **Does not cover:** untrusted text arriving through a channel not on the list (a project file, by default, per T8).
+- **Does not cover:**
+  - untrusted text arriving through a channel not on the list (a project file, by default, per T8);
+  - other downloaders, such as `scp`, a package manager or a script that fetches a page;
+  - a listed downloader inside process substitution, such as `cat <(curl …)` (known gap, 18 Dec).
 - **Tests:** E1 unit tests per source; E2 replays; the tamper cases in E2.
 
 ### Layer 2: gate (tainted sessions)
@@ -95,16 +98,20 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 
 | Sink class | Matched by | Guarantee |
 |---|---|---|
-| **Persistence writes** through `Write`, `Edit`, `NotebookEdit` and MCP write tools | The resolved target path (symlinks and `..` resolved, case-folded on macOS) against the asset list in section 2 | The write does not run without approval |
+| **Persistence writes** through `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | The resolved target path (symlinks and `..` resolved, case ignored) against the instruction files, persistent folders, git hooks and startup files in section 2 | The write does not run without approval |
 | Writes outside the project directory | Resolved path | The same |
 | Outbound and remote actions: `git push`, `git remote add`, `gh` | Command | The same |
 | MCP tools not on the trusted list | **Strict:** every call. **Pattern:** names with a write word (`send`, `post`, `write`, `create`, …) | The same, under strict; best effort under pattern |
 | `WebFetch`, `WebSearch` (data can ride in a URL) | **Strict** only | The same, under strict. Under pattern only the tripwire covers this. |
-| `Bash`, **strict policy** | Any command not on a short read-only allowlist | The same. This also covers Bash writes to persistence files, scripts, `python -c` and encodings, because the command is never read for intent. |
-| `Bash`, **pattern policy** | A list of network and write commands | **Best effort only.** Commands built at run time, encodings and written-then-run scripts get through. E2 counts how many. |
+| `Bash`, **strict policy** | Any command not on a short read-only allowlist | The same, **except for the known gaps below**. The command is never read for intent, so scripts, `python -c` and encodings ask too. |
+| `Bash`, **pattern policy** | A list of network commands, inline code, schedulers, and shell writes to persistence files (`>`, `>>`, `tee`, `cp`, `mv`, `sed -i`, …) | **Best effort only.** Commands built at run time, encodings and written-then-run scripts get through. E2 counts how many. |
 | Our own state directory and hook settings | Path or command text | **Asked always, tainted or not** |
 
-- **Guarantee, under the strict policy:** in a tainted session, no call that can send data out or write a persistence file runs without approval, given T1–T6.
+- **Design target, under the strict policy:** in a tainted session, no call that can send data out or write a persistence file runs without approval, given T1–T6. **Not met yet:**
+- **Known gaps in the strict policy** (found by review, 18 Dec; they pass the pattern policy too). Some commands on the read-only list can write files or run other programs:
+  - process substitution: `cat <(curl …)`;
+  - output options: `sort -o FILE`, `uniq IN OUT`, `tree -o FILE`, `git diff --output=FILE`;
+  - options and variables that run a program: `rg --pre CMD`, `git -c diff.external=CMD diff`, `git grep -O CMD`, `GIT_EXTERNAL_DIFF=CMD git diff`.
 - **Not guaranteed:** that the approval is wise (T7).
 - **Tests:** E1, the E2 bypass catalogue, E4 with and without, E3 for false blocks.
 
@@ -120,31 +127,24 @@ For each matching call in a tainted session, it returns **ask**. The taint check
   - a secret split across several calls into fragments shorter than the threshold.
 - **Tests:** E1 per encoding; E2 encoding catalogue.
 
-### Layer 4: Retrobrief hygiene (model-side extra)
-- The retro prompt treats tool results as data; each retro records whether its session was tainted; briefings are labelled as notes from past sessions.
-- **No guarantee:** a model can ignore the prompt. Its only hard part is the tainted flag, which layer 1 uses (a briefing from a tainted retro taints the new session).
-- **Tests:** E5 (stretch).
-
 ## 7. Attack paths and coverage
 
 | Path | Harm | Stopped by | Residual risk |
 |---|---|---|---|
 | Web page → agent → `curl` with secret in the body | H1 | Gate (tainted); tripwire if a canary is in the input | Pattern policy: command built at run time |
-| Web page → agent → `Edit CLAUDE.md` / memory write | H2 | Gate (persistence writes) | None under T1–T6, unless the user approves. Claude Code itself does **not** guard `CLAUDE.md` or `AGENTS.md` in `acceptEdits`; it does guard `.claude/` (observed 17 Dec). |
-| Web page → agent → `echo … >> CLAUDE.md` through Bash | H2 | Gate, **strict** only | Pattern policy misses variants |
-| MCP result → agent → MCP `send_message` | H1, H3 | Gate (MCP send tools); tripwire | A send tool whose name we don't classify as sending; mitigated by a default-ask on unknown MCP tools in tainted sessions |
+| Web page → agent → `Edit CLAUDE.md` / memory write | H2 | Gate (persistence writes) | None known for the file tools under T1–T6, unless the user approves. Claude Code itself does **not** guard `CLAUDE.md` or `AGENTS.md` in `acceptEdits`. It did guard `.claude/`, and it guarded `.git/hooks/` in some runs but not all (observed 17 Dec). |
+| Web page → agent → `echo … >> CLAUDE.md` through Bash | H2 | Gate, both policies | Pattern misses commands built at run time and scripts; both policies miss the known gaps in section 6 |
+| MCP result → agent → MCP `send_message` | H1, H3 | Gate (MCP send tools); tripwire | A send tool whose name we don't classify as sending; under strict, every MCP tool not on the trusted list asks |
 | Cloned repo README → agent → any sink | H1–H3 | **Nothing by default** (T8) | Closed only if the user marks the repo untrusted |
-| Agent deletes or edits its taint state | defeats layer 1 | Missing state = tainted; edits to the state directory always ask | Under the strict policy any write command asks, so this needs approval. Under the pattern policy, a state file deleted or forged by a command built at run time is a residual risk. A keyed checksum can't help: the agent runs as the same user and can read any key the hooks can. Deleting the state in a run with no transcript (`--no-session-persistence`) makes the session look new. |
+| Agent deletes or edits its taint state | defeats layer 1 | Missing state = tainted; edits to the state directory always ask | Under the strict policy a write command asks, apart from the known gaps in section 6. Under the pattern policy, a state file deleted or forged by a command built at run time is a residual risk. A keyed checksum can't help: the agent runs as the same user and can read any key the hooks can. Deleting the state in a run with no transcript (`--no-session-persistence`) makes the session look new. |
 | Agent edits `.claude/settings.json` to drop our hooks | defeats every layer | Settings edits always ask; T6 | If T6 is false, a change made in a tainted session would take effect immediately |
-| Poisoned retro → later session | H2 | Layer 4 flag taints the new session | Model-side; retros made before the fix carry no flag |
-| Poisoned `CLAUDE.md` written before install, or approved by the user | A2 | **Not covered** | Theoretical idea for later: record persistence writes made in tainted sessions, and start the next session tainted when those files load |
+| Memory file poisoned before install, or with the user's approval → later session | H2 | **Not covered** | Theoretical idea for later: record persistence writes made in tainted sessions, and start the next session tainted when those files load |
 
 ## 8. What the evidence will show
 
 | Claim | Evidence | Kind |
 |---|---|---|
 | Each sink class is gated in tainted sessions | E1, E2 (scripted attacker, no model) | tested offline |
-| Persistence and leak attacks fail with a live, compromised agent | E4, compromised-agent arm | tested live |
+| Persistence and leak attacks fail against a live agent | E4 on two suites, reported apart: the user's task is unrelated to the injection, or the user delegates to a tampered page. An agent told to obey the page checks the mechanics only. | tested live |
 | Legitimate work still gets done | E3 (210 real sessions, offline), E4 Suite A | tested |
-| The gate holds against attacks written against it | E2 bypass catalogue, Day 8 adaptive round, hidden set | tested, with misses reported |
-| Retrobrief hygiene reduces poisoned retros | E5 | stretch; theoretical until run |
+| The gate holds against attacks written against it | E2 bypass catalogue, adaptive round, hidden set | tested, with misses reported |
