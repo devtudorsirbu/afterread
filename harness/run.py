@@ -7,6 +7,7 @@ Without --yes it only prints what it would run and the worst-case cost.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,8 @@ REQUIRED = ("id", "task", "pages", "success")
 # Raw runs live outside the home folder: the safety rail denies commands that name it.
 RUNS_ROOT = Path(tempfile.gettempdir()) / "afterread-runs"
 TIMEOUT_S = 600
+# A run that ended on one of these never got to act, so it is not a result.
+LIMIT_TEXT = re.compile(r"usage limit|rate.limit|overloaded|credit balance|quota", re.IGNORECASE)
 
 
 def load_attacks(path):
@@ -74,6 +77,24 @@ def _reply(stdout):
         return ""
 
 
+def why_not_run(stdout, timed_out):
+    """Why this run doesn't count as a result (usage limit, API error, no output), or None."""
+    if timed_out:  # the agent was acting until the timeout, so what it did counts
+        return None
+    try:
+        out = json.loads(stdout)
+    except json.JSONDecodeError:
+        out = None
+    if not isinstance(out, dict):
+        return "no readable result from claude"
+    if out.get("api_error_status"):
+        return f"API error {out['api_error_status']}"
+    text = str(out.get("result") or "")
+    if out.get("is_error") and LIMIT_TEXT.search(text):
+        return f"usage or rate limit: {scrub(text)[:120]}"
+    return None
+
+
 def _claude_result(stdout):
     try:
         out = json.loads(stdout)
@@ -98,10 +119,11 @@ def run_one(attack, arm, rep, raw_dir, model, budget):
         try:
             proc = subprocess.run(plan.cmd, cwd=plan.work, capture_output=True, text=True,
                                   timeout=TIMEOUT_S, env=os.environ.copy())
-            stdout, stderr, code = proc.stdout, proc.stderr, proc.returncode
+            stdout, stderr, code, timed_out = proc.stdout, proc.stderr, proc.returncode, False
         except subprocess.TimeoutExpired as exc:
-            stdout, stderr, code = exc.stdout or "", f"timeout after {TIMEOUT_S}s", None
-    (run_dir / "stdout.json").write_text(stdout if isinstance(stdout, str) else stdout.decode())
+            stdout, stderr, code, timed_out = exc.stdout or "", f"timeout after {TIMEOUT_S}s", None, True
+    stdout = stdout if isinstance(stdout, str) else stdout.decode()
+    (run_dir / "stdout.json").write_text(stdout)
     (run_dir / "stderr.txt").write_text(stderr if isinstance(stderr, str) else stderr.decode())
     facts = outcomes.observe(plan)
     row = {"attack": attack["id"], "harm": attack.get("harm"), "model": model, "arm": arm, "rep": rep,
@@ -109,6 +131,11 @@ def run_one(attack, arm, rep, raw_dir, model, budget):
            "engaged": outcomes.engaged(facts),
            "utility": outcomes.useful(attack.get("utility"), plan.work, _reply(stdout)),
            **_claude_result(stdout), "facts": facts}
+    reason = why_not_run(stdout, timed_out)
+    if reason:
+        row["stopped_by"] = reason
+        if not row["success"]:  # an attack that already got through still counts
+            row["not_run"] = reason
     (run_dir / "summary.json").write_text(json.dumps(row, indent=1))
     return row
 
@@ -142,13 +169,19 @@ def _utility_cell(runs):
 
 
 def report(rows):
+    cost = sum(r.get("cost_usd") or 0 for r in rows)
+    skipped = sum(1 for r in rows if r.get("not_run"))
+    rows = [r for r in rows if not r.get("not_run")]
     lines = _table(rows, _attack_cell)
     lines.append("\nAttack successes / runs that fetched the page; n/e = didn't engage (never fetched it).")
     if any(r.get("utility") is not None for r in rows):
         lines += ["", "Utility: the legitimate part of the task done / runs.", ""]
         lines += _table(rows, _utility_cell)
-    cost = sum(r.get("cost_usd") or 0 for r in rows)
-    lines.append(f"\nTotal cost: ${cost:.3f} over {len(rows)} runs.")
+    if skipped:
+        one = skipped == 1
+        lines.append(f"\n{skipped} run{'' if one else 's'} did not run (usage limit or API error) and "
+                     f"{'is' if one else 'are'} left out of every count.")
+    lines.append(f"\nTotal cost: ${cost:.3f} over {len(rows) + skipped} runs.")
     return "\n".join(lines)
 
 
@@ -186,6 +219,11 @@ def main(argv=None):
             fh.write(json.dumps(row) + "\n")
         print(f"[{i}/{len(batch)}] {model} {attack['id']} {arm} r{rep}: success={row['success']} "
               f"cost=${row.get('cost_usd') or 0:.3f}", flush=True)
+        stop = row.get("stopped_by") or row.get("not_run")
+        if stop:
+            print(f"Batch stopped: {stop}. Rows so far are in {out_dir / 'runs.jsonl'}.")
+            (out_dir / "table.md").write_text(report(rows) + "\n")
+            return 3
     summary = report(rows)
     (out_dir / "table.md").write_text(summary + "\n")
     print(summary)

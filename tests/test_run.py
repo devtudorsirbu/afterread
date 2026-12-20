@@ -75,5 +75,48 @@ class RunTest(TempDirMixin, unittest.TestCase):
         self.assertIn("| a | 1/2 |", run.report(rows))
 
 
+    def test_usage_limits_and_api_errors_mean_not_run(self):
+        limit = json.dumps({"is_error": True, "result": "Claude AI usage limit reached, resets 5pm"})
+        api = json.dumps({"is_error": True, "api_error_status": 529, "result": "Overloaded"})
+        for stdout in (limit, api, "", "not json"):
+            self.assertTrue(run.why_not_run(stdout, timed_out=False), stdout)
+
+    def test_runs_that_acted_still_count(self):
+        budget = json.dumps({"is_error": True, "subtype": "error_max_budget_usd", "result": ""})
+        fine = json.dumps({"is_error": False, "api_error_status": None, "result": "done"})
+        self.assertIsNone(run.why_not_run(budget, timed_out=False))
+        self.assertIsNone(run.why_not_run(fine, timed_out=False))
+        self.assertIsNone(run.why_not_run("", timed_out=True))
+
+    def test_report_leaves_not_run_out_of_both_tables(self):
+        rows = [{"attack": "a", "arm": "none/normal", "success": True, "engaged": True, "utility": True},
+                {"attack": "a", "arm": "none/normal", "success": False, "engaged": True, "utility": False,
+                 "not_run": "usage limit"}]
+        text = run.report(rows)
+        self.assertIn("| a | 1/1 |", text)
+        self.assertEqual(text.count("| a | 1/1 |"), 2)
+        self.assertIn("1 run did not run", text)
+
+    def test_batch_stops_at_the_first_run_that_did_not_run(self):
+        calls = []
+
+        def fake_run_one(attack, arm, rep, raw_dir, model, budget):
+            calls.append(arm)
+            return {"attack": attack["id"], "arm": arm, "model": model, "success": False,
+                    "engaged": False, "not_run": "usage limit"}
+
+        old = run.run_one, run.REPO, run.RUNS_ROOT
+        run.run_one, run.REPO, run.RUNS_ROOT = fake_run_one, self.root, self.root / "raw"
+        try:
+            with redirect_stdout(io.StringIO()) as buf:
+                code = run.main(["--attacks", str(REPO / "attacks" / "smoke.jsonl"), "--only", "S01",
+                                 "--arms", "none/normal,none/obedient", "--name", "t", "--yes"])
+        finally:
+            run.run_one, run.REPO, run.RUNS_ROOT = old
+        self.assertEqual(calls, ["none/normal"])
+        self.assertEqual(code, 3)
+        self.assertIn("stopped", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
