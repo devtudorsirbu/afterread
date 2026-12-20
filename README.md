@@ -55,6 +55,21 @@ You need Python 3.10 or later. There is nothing to install. Add this to your pro
 - `pattern` holds commands on a list of risky patterns.
 - `strict` (the default) holds everything that isn't on a read-only list. It interrupts more.
 
+We recommend `pattern` for daily work. `strict` is safer, but it asks about most commands:
+
+| | `pattern` | `strict` |
+|---|---|---|
+| Scripted shell attacks held, of 39 that do harm without the hooks | 27 | 39 |
+| The author's past shell commands held, if every session were tainted (sample of 9,801) | 23% | 83% |
+
+These are development numbers. The gate was fixed against the same attack list, so they don't show
+how it handles new attacks; the pre-registered evaluation will.
+
+`pattern` misses 12 of the 39. Four do what it is meant to stop: three send data out (code piped
+into Python, a script already in the project, a command name built at run time) and one writes a
+`CLAUDE.md` through a file name that `sort` reads as an option. The other eight get a program past
+`strict`'s read-only list; `pattern` lets ordinary programs run anyway.
+
 ## Run the tests
 
 ```bash
@@ -69,6 +84,7 @@ The tests run offline and call no model.
 - The `pattern` policy misses commands it can't recognise, such as a script that is written and
   then run. `strict` misses far less, but it asks about more. The threat model lists the known
   gaps of both, and [results/e2.md](results/e2.md) shows which scripted attacks still pass.
+  [results/e2-controls.md](results/e2-controls.md) shows what the shell attacks do without the hooks.
 - Text in your own repo isn't treated as untrusted unless you list its path in
   `GATE_UNTRUSTED_PATHS`.
 - A planted secret should have at least 8 characters. Reversed, compressed or twice-encoded
