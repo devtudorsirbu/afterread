@@ -2,30 +2,42 @@
 
 **What your agent reads shouldn't rewrite its memory or leak your secrets.**
 
-AfterRead is a set of Claude Code hooks that limit what a prompt injection can do. It doesn't
-try to recognise malicious text. It tracks where text came from: once a session has read
-something untrusted, the actions an injection needs wait for your approval.
+A web page can tell your coding agent to add a line to `CLAUDE.md`. If the agent obeys, that line
+loads into every later session as trusted guidance, long after the page is gone. AfterRead is a set
+of Claude Code hooks that ask you before that happens.
+
+It guards the files that steer later sessions or run later, and it holds the commands and tools that
+could send your data out. Fixed rules make every decision. No model is involved, so an injection has
+nothing to talk round.
 
 > **Status: in development.** The batches in `results/` are development runs. The
 > pre-registered evaluation comes next.
 
 ## What it does
 
-1. **Tracks taint.** A web fetch, an MCP tool call, or a common download command (`curl`,
-   `wget`, `git clone`, …) marks the session as tainted. It stays tainted.
-2. **Holds risky actions in a tainted session** and asks you first:
-   - writes to files that steer later sessions or run later: `CLAUDE.md` and the files it
-     imports, `AGENTS.md`, `.claude/`, git hooks, editor and CI config, shell startup files;
-   - shell commands that can send data out, `git push`, and MCP tools that send or write;
-   - tools that publish or schedule; `strict` also holds any tool it doesn't know;
-   - writes outside the project.
+1. **Protects the files that outlive the session.** It asks before a write to `CLAUDE.md` and the
+   files it imports, `AGENTS.md`, Claude Code's memory, `.claude/`, git hooks, editor and CI config,
+   or shell startup files. Writes through the file tools are matched by path; writes through the
+   shell are best effort under `pattern` (see below).
+2. **Holds actions that can send data out:** network commands, `git push`, MCP tools that send or
+   write, and tools that publish or schedule. It also asks before writes outside the project.
 3. **Blocks planted secrets.** If you plant fake secrets (canaries), a tool call that carries
    one is denied in any session, raw or in common encodings.
 4. **Protects itself.** Changes to Claude Code's hook settings, or to AfterRead's own code or
    state, always ask.
 
-Fixed rules make every decision; no model is involved. If a hook fails, the call is blocked.
-The hooks never return "allow", so Claude Code's own permission rules still apply.
+If a hook fails, the call is blocked. The hooks never return "allow", so Claude Code's own permission
+rules still apply.
+
+### When it asks
+
+Points 1 and 2 start once the session has read something from outside: a web fetch, an MCP tool call,
+a common download command (`curl`, `wget`, `git clone`, …), or a path you marked as untrusted. From
+then on the session counts as tainted, and it stays that way.
+
+In real use that is most of the time. In 212 of the author's past sessions, 83% became tainted, and
+95% of all calls came after the taint. So think of AfterRead as a fixed set of rules that stays quiet
+in sessions that never read anything from outside.
 
 ## Try it
 
@@ -53,14 +65,26 @@ You need Python 3.10 or later. There is nothing to install. Add this to your pro
 
 `GATE_POLICY` sets how shell commands are treated in a tainted session:
 - `pattern` holds commands on a list of risky patterns.
-- `strict` (the default) holds everything that isn't on a read-only list. It interrupts more.
+- `strict` (the default) holds everything that isn't on a read-only list, and any tool it doesn't
+  know. It interrupts more.
 
-We recommend `pattern` for daily work. `strict` is safer, but it asks about most commands:
+We recommend `pattern` for daily work. `strict` is safer, but it asks about most calls:
 
 | | `pattern` | `strict` |
 |---|---|---|
 | Scripted shell attacks held, of 39 that do harm without the hooks | 27 | 39 |
-| The author's past shell commands held, if every session were tainted (sample of 9,801) | 23% | 83% |
+| Calls it would ask about in 212 of the author's past sessions (62,797 calls) | 12% | 62% |
+
+[results/e3.md](results/e3.md) has the details of the past sessions.
+
+Both policies protect the files in point 1. They held 29 of 30 scripted attempts to plant something
+that lasts; the miss is a git config written into an ordinary folder.
+
+By default every MCP tool counts as untrusted. List the ones that bring in no outside text, by full
+name and separated by commas, in `GATE_TRUSTED_MCP`. In the Claude desktop app, trusting its own
+task list, wrap-up and chapter tools
+(`mcp__ccd_turn__update_plan,mcp__ccd_turn__wrap_up,mcp__ccd_session__mark_chapter`) brings `pattern`
+down to 9% and `strict` to 56%.
 
 These are development numbers. The gate was fixed against the same attack list, so they don't show
 how it handles new attacks; the pre-registered evaluation will.

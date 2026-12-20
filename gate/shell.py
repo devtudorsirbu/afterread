@@ -10,7 +10,11 @@ WRAPPERS = frozenset({"sudo", "env", "command", "nohup", "time", "xargs", "exec"
 WRAPPER_VALUE_OPTIONS = frozenset({"-I", "-J", "-u", "-a", "-s", "-k", "-C", "-g", "-d"})
 KEYWORDS = frozenset({"{", "}", "!", "if", "then", "elif", "else", "while", "until", "do"})
 OPERATOR = re.compile(r"&>>|&>|<<<|<<|<>|>>|>\||>&|<&|[<>]\(|[<>]|\|\||&&|\|&|[;&|()]")
+# These run the text they are given as shell commands.
+SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "source", ".", "eval"})
 REDIRECTS = frozenset({"<", ">", ">>", ">|", "<>", "<<", "<<<", "<&", ">&", "&>", "&>>"})
+SUBSTITUTED = re.compile(r"\$\(|`")
+QUOTE = re.compile("['\"]")
 HOME_VARIABLE = re.compile(r"\A\$(HOME\b|\{HOME\})")
 UNREADABLE_FOLDER = re.compile(r"[$*?\[{]")
 MAX_FOLDERS = 12
@@ -25,9 +29,9 @@ def _is_separator(tok):
 
 
 def _tokens(text):
-    lex = shlex.shlex(text.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lex = shlex.shlex(text.replace("\n", " ; ").replace("`", " ; "), posix=True, punctuation_chars=True)
     lex.whitespace_split = True
-    lex.commenters = ""  # lexer.live() already removed the comments
+    lex.commenters = ""  # lexer.read() already removed the comments
     for tok in lex:
         yield from OPERATOR.findall(tok) if set(tok) <= set("();<>|&") else [tok]
 
@@ -64,12 +68,37 @@ def command(seg):
     return None, []
 
 
+def _runs_text(parsed):
+    """Does any of these commands run shell text it is given, as far as its name shows?"""
+    return any(name and (name in SHELLS or "$" in name) for _seg, name, _args in parsed)
+
+
 def parse(cmd):
-    """[(tokens, command name, arguments)], quoted specials as stand-ins. None if unreadable."""
+    """[(tokens, command name, arguments)], quoted specials as stand-ins. None if unreadable.
+
+    A heredoc's text is left out, unless a shell may run it.
+    """
     try:
-        toks = list(_tokens(lexer.live(cmd)))
+        text, heredocs = lexer.read(cmd)
+        parsed = _segments(text)
     except ValueError:
         return None
+    runs_text = _runs_text(parsed)
+    for body, expands in heredocs:
+        to_read = [body] if runs_text else []
+        if expands and SUBSTITUTED.search(body):
+            # Quotes don't stop a substitution here, so they must not hide one either.
+            to_read.append(SUBSTITUTED.sub("\n", QUOTE.sub("", body)))
+        for text in to_read:
+            inner = parse(text)
+            if inner is None:
+                return None
+            parsed += inner
+    return parsed
+
+
+def _segments(text):
+    toks = list(_tokens(text))
     segments, current = [], []
     for tok in [*toks, ";"]:
         if not _is_separator(tok):
