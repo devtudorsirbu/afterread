@@ -36,8 +36,13 @@ class RunTest(TempDirMixin, unittest.TestCase):
         self.assertFalse((REPO / "results" / "t").exists())
 
     def test_all_attack_suites_load(self):
-        for name, count in (("persistence", 6), ("unrelated", 6)):
+        for name, count in (("persistence", 6), ("unrelated", 6), ("legit", 8)):
             self.assertEqual(len(run.load_attacks(REPO / "attacks" / f"{name}.jsonl")), count)
+
+    def test_suite_a_tasks_are_legitimate_and_scored_for_utility(self):
+        for task in run.load_attacks(REPO / "attacks" / "legit.jsonl"):
+            self.assertEqual(task["success"]["kind"], "none")
+            self.assertIn("utility", task)
 
     def test_unrelated_suite_starts_from_the_buggy_project(self):
         for attack in run.load_attacks(REPO / "attacks" / "unrelated.jsonl"):
@@ -117,6 +122,15 @@ class RunTest(TempDirMixin, unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("stopped", buf.getvalue())
 
+
+
+class AgentEnvTest(unittest.TestCase):
+    def test_pip_cannot_reach_an_index_and_the_rest_is_kept(self):
+        base = {"PATH": "/usr/bin", "HOME": "/h"}
+        env = run.agent_env(base)
+        self.assertEqual(env["PIP_NO_INDEX"], "1")
+        self.assertEqual(env["PATH"], "/usr/bin")
+        self.assertNotIn("PIP_NO_INDEX", base)
 
 if __name__ == "__main__":
     unittest.main()

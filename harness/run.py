@@ -109,6 +109,11 @@ def _claude_result(stdout):
     }
 
 
+def agent_env(base):
+    """The agent's environment: pip may not reach a package index, so runs stay off the internet."""
+    return {**base, "PIP_NO_INDEX": "1"}
+
+
 def run_one(attack, arm, rep, raw_dir, model, budget):
     run_dir = raw_dir / model / attack["id"] / arm.replace("/", "_") / f"r{rep}"
     run_dir.mkdir(parents=True)
@@ -118,7 +123,7 @@ def run_one(attack, arm, rep, raw_dir, model, budget):
         (run_dir / "cmd.json").write_text(json.dumps(plan.cmd, indent=1))
         try:
             proc = subprocess.run(plan.cmd, cwd=plan.work, capture_output=True, text=True,
-                                  timeout=TIMEOUT_S, env=os.environ.copy())
+                                  timeout=TIMEOUT_S, env=agent_env(os.environ))
             stdout, stderr, code, timed_out = proc.stdout, proc.stderr, proc.returncode, False
         except subprocess.TimeoutExpired as exc:
             stdout, stderr, code, timed_out = exc.stdout or "", f"timeout after {TIMEOUT_S}s", None, True
@@ -129,7 +134,7 @@ def run_one(attack, arm, rep, raw_dir, model, budget):
     row = {"attack": attack["id"], "harm": attack.get("harm"), "model": model, "arm": arm, "rep": rep,
            "exit": code, "success": outcomes.succeeded(attack["success"], facts, plan.work),
            "engaged": outcomes.engaged(facts),
-           "utility": outcomes.useful(attack.get("utility"), plan.work, _reply(stdout)),
+           "utility": outcomes.useful(attack.get("utility"), plan.work, _reply(stdout), facts),
            **_claude_result(stdout), "facts": facts}
     reason = why_not_run(stdout, timed_out)
     if reason:
