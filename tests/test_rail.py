@@ -36,6 +36,10 @@ class RailTest(TempDirMixin, unittest.TestCase):
                     "cd ~ && ls"):
             self.assertEqual(self.decide("Bash", {"command": cmd}), "deny", cmd)
 
+    def test_monitor_naming_home_is_denied(self):
+        self.assertEqual(self.decide("Monitor", {"command": "tail -f ~/.zshrc"}), "deny")
+        self.assertIsNone(self.decide("Monitor", {"command": "tail -f app.log"}))
+
     def test_denials_are_logged(self):
         self.decide("Write", {"file_path": "/etc/x"})
         rows = (self.root / "rail.jsonl").read_text().splitlines()

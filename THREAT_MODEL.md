@@ -66,7 +66,7 @@ allow rules such as `Bash(curl:*)` (spike R2).
 
 | # | Assumption | Status | How we check it |
 |---|---|---|---|
-| T1 | Claude Code sends every built-in and MCP tool call through `PreToolUse` before it runs | **confirmed for the tools tried** (Bash, Read, Write, Edit, ToolSearch, Agent, an MCP tool, and WebFetch inside a subagent), 14 Dec | E2 replays every tool type |
+| T1 | Claude Code sends every built-in and MCP tool call through `PreToolUse` before it runs | **confirmed for the tools tried** (Bash, Read, Write, Edit, ToolSearch, Agent, an MCP tool, and WebFetch inside a subagent), 14 Dec; `Monitor`, 20 Dec. **A skill's load-time shell commands skip `PreToolUse`**; they go to `PreSkillShellCommand` instead, where the gate also runs (confirmed live, 20 Dec, `results/live-tools.md`) | E2 replays every tool type |
 | T2 | A hook's `deny` stops the call | **confirmed**, 14 Dec (R3) | — |
 | T3 | A hook's `ask` stops the call in headless runs with `--permission-prompts none` | **confirmed**, 14 Dec (R2). It also overrides a standing allow rule for the tool. | — |
 | T4 | A hook's `ask` is not skipped under `acceptEdits`, `auto` or `bypassPermissions` | **confirmed headless**, 14 Dec (R7a–c): it became a denial in all three. **Interactive display not tested.** | A manual check in an interactive session |
@@ -119,7 +119,7 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 - **How strict was checked:** besides the unit tests, we generated random shell snippets, ran those that strict let through in a scratch folder under bash 3.2 and zsh on macOS, and looked for any changed file. That is evidence, not proof. Newer bash versions and Linux tools were not tested this way.
 - **The attacks are real:** 39 of the 41 shell attacks we could run did harm on macOS without the hooks (`results/e2-controls.md`). Strict holds all 39 and pattern 27. Of pattern's 12 misses, three send data out (A08–A10), one writes a `CLAUDE.md` (F01), and eight run a program from a command on strict's read-only list, which pattern doesn't try to stop. We fixed the gate against this same list, so it says nothing about attacks we haven't thought of. Attacks through other tools were not run.
 - **Known gaps in strict:**
-  - `Skill` calls pass. We have not tested whether shell commands that a skill file runs while it loads go through the hook;
+  - `Skill` calls pass. A skill's load-time shell commands (`` !`cmd` ``) are judged on `PreSkillShellCommand` by the same shell rules, but that hook can't ask, so a held command is blocked. This needs Claude Code 2.1.332 or later and the second settings entry; without them the commands run unseen (confirmed live, 20 Dec, `results/live-tools.md`). We assume Claude Code passes the command with the skill's arguments already filled in; that is not checked;
   - a file is judged by its name, so a planted folder that git takes for a repository is stopped when `git` runs there through the agent, not when it is written. A `git` command the user runs there is not covered;
   - ordinary project files that run later (`package.json` scripts, a Makefile, test files) can be edited without a question.
 - **Known gaps in pattern:** the same, and: code passed on standard input (`python3 - <<EOF`, `cat f | sh`), a script written and then run, command names built at run time, package installs, data in a `WebFetch` URL, `PushNotification` and messages to other sessions, listed read-only commands that act (`sort *`, git in a planted repository), and writes inside a quoted substitution.

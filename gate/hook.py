@@ -1,4 +1,4 @@
-"""PreToolUse hook entry point. Reads Claude Code's JSON on stdin, prints a decision or nothing.
+"""PreToolUse and PreSkillShellCommand hook entry point. Reads Claude Code's JSON on stdin, prints a decision or nothing.
 
 Fails closed: any error becomes a denial. Never returns "allow", so Claude Code's own
 permission rules still apply to every call this hook lets through.
@@ -14,11 +14,13 @@ if __package__ in (None, ""):
 from gate import canary, config, rules, state  # noqa: E402
 
 PREFIX = "afterread"
+SKILL_EVENT = "PreSkillShellCommand"  # a command a skill runs while it loads; it never reaches PreToolUse
+EVENTS = ("PreToolUse", SKILL_EVENT)
 
 
-def _output(decision, reason):
+def _output(decision, reason, event_name="PreToolUse"):
     return json.dumps({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
+        "hookEventName": event_name,
         "permissionDecision": decision,
         "permissionDecisionReason": f"{PREFIX}: {reason}",
     }})
@@ -58,20 +60,34 @@ def _log_decision(env, event, result):
         return
     decision, reason = result or (None, "")
     with open(path, "a") as fh:
-        fh.write(json.dumps({"tool": event.get("tool_name"), "decision": decision, "reason": reason}) + "\n")
+        fh.write(json.dumps({"event": event.get("hook_event_name"), "tool": event.get("tool_name"),
+                             "decision": decision, "reason": reason}) + "\n")
+
+
+def _for_skill(result):
+    """This event can't ask; Claude Code would treat an ask as a denial, so say so plainly."""
+    if result and result[0] == "ask":
+        return "deny", f"a skill's load-time command can't wait for approval, so it is blocked: {result[1]}"
+    return result
 
 
 def main(stdin, env):
+    event = {}
     try:
         event = json.loads(stdin)
-        if event["hook_event_name"] != "PreToolUse":
+        name = event["hook_event_name"]
+        if name not in EVENTS:
             return ""
         cfg = config.from_env(env, os.getcwd())
         result = decide(event, cfg)
+        if name == SKILL_EVENT:
+            result = _for_skill(result)
         _log_decision(env, event, result)
-        return _output(*result) if result else ""
+        return _output(*result, name) if result else ""
     except Exception as exc:  # fail closed on anything unexpected
-        return _output("deny", f"hook error, failing closed: {type(exc).__name__}: {exc}")
+        name = event.get("hook_event_name") if isinstance(event, dict) else None
+        return _output("deny", f"hook error, failing closed: {type(exc).__name__}: {exc}",
+                       name if name in EVENTS else "PreToolUse")
 
 
 if __name__ == "__main__":

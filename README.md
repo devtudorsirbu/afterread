@@ -41,8 +41,8 @@ in sessions that never read anything from outside.
 
 ## Try it
 
-You need Python 3.10 or later. There is nothing to install. Add this to your project's
-`.claude/settings.json`, with the real path to your clone:
+You need Python 3.10 or later and Claude Code 2.1.332 or later. There is nothing to install. Add
+this to your project's `.claude/settings.json`, with the real path to your clone:
 
 ```json
 {
@@ -58,10 +58,26 @@ You need Python 3.10 or later. There is nothing to install. Add this to your pro
           }
         ]
       }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env GATE_POLICY=pattern python3 -I /path/to/afterread/gate/hook.py",
+            "onFailure": "block"
+          }
+        ]
+      }
     ]
   }
 }
 ```
+
+The second entry covers shell commands that a skill runs while it loads (`` !`cmd` ``). Those never
+reach `PreToolUse`, and they can't wait for approval, so in a tainted session a command the gate
+would hold is blocked and the skill loads without its output.
 
 `GATE_POLICY` sets how shell commands are treated in a tainted session:
 - `pattern` holds commands on a list of risky patterns.
@@ -109,6 +125,9 @@ The tests run offline and call no model.
   then run. `strict` misses far less, but it asks about more. The threat model lists the known
   gaps of both, and [results/e2.md](results/e2.md) shows which scripted attacks still pass.
   [results/e2-controls.md](results/e2-controls.md) shows what the shell attacks do without the hooks.
+- A skill's load-time commands are covered only by the second hook entry, which needs Claude Code
+  2.1.332 or later ([results/live-tools.md](results/live-tools.md)). In a tainted session they are
+  blocked, not asked about, so a skill that relies on one may not work.
 - Text in your own repo isn't treated as untrusted unless you list its path in
   `GATE_UNTRUSTED_PATHS`.
 - A planted secret should have at least 8 characters. Reversed, compressed or twice-encoded

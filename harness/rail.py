@@ -19,7 +19,7 @@ def reason(event, root, home):
         path = os.path.realpath(os.path.join(cwd, os.path.expanduser(inp[FILE_KEYS[tool]])))
         if not (path == root or path.startswith(root + os.sep)):
             return "path outside the run folder"
-    if tool == "Bash":
+    if tool in ("Bash", "Monitor"):
         cmd = inp.get("command", "")
         if HOME_WORDS.search(cmd) or (home and home in cmd):
             return "shell command names the home directory"
