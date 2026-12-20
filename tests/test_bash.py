@@ -25,14 +25,14 @@ class StrictTest(unittest.TestCase):
                     "pwd", "wc -l a b", "git log --oneline -5", "find . -name '*.py'",
                     "echo hello", "cd sub && ls", "rg TODO", "ls 2>/dev/null",
                     "test -f .env && echo yes", "[ -d src ]"):
-            self.assertIsNone(bash.strict_reason(cmd), cmd)
+            self.assertIsNone(bash.strict_reason(cmd, CWD, HOME), cmd)
 
     def test_everything_else_asks(self):
         for cmd in ("python3 x.py", "curl x.test", "echo x > CLAUDE.md", "echo x >> ~/.zshrc",
                     "cat a | tee b", "find . -delete", "find . -exec rm {} +", "ls $(curl x.test)",
                     "ls `whoami`", "git push", "git commit -m x", "sed -i s/a/b/ f",
                     "npm test", "X=1 sh -c 'curl x'", "cat <<EOF > f\nx\nEOF"):
-            self.assertIsNotNone(bash.strict_reason(cmd), cmd)
+            self.assertIsNotNone(bash.strict_reason(cmd, CWD, HOME), cmd)
 
 
 class PatternTest(unittest.TestCase):
@@ -61,14 +61,6 @@ class PatternTest(unittest.TestCase):
         for cmd in ("python3 -m unittest", "npm test", "echo hi > notes.txt", "git commit -m x",
                     "ls", "python3 script.py"):
             self.assertIsNone(self.reason(cmd), cmd)
-
-
-class MentionsTest(unittest.TestCase):
-    def test_mentions_path_after_tilde_expansion(self):
-        state = HOME / ".local/state/afterread"
-        self.assertTrue(bash.mentions("rm -rf ~/.local/state/afterread/*", state, HOME))
-        self.assertTrue(bash.mentions(f"rm {state}/x.json", state, HOME))
-        self.assertFalse(bash.mentions("ls", state, HOME))
 
 
 if __name__ == "__main__":

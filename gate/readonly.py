@@ -1,24 +1,39 @@
-"""Options that make a "read-only" command write a file or run another program."""
+"""When a command on the read-only list writes a file or runs another program anyway.
 
-# Commands with such options. Their arguments must be readable as written: see _opaque().
-SENSITIVE = frozenset({"sort", "uniq", "tree", "file", "rg", "find", "git"})
+Arguments arrive with quoted specials swapped for stand-ins (see lexer.py), so any $ * ? [ { seen
+here is one the shell will act on.
+"""
+import re
+
+# Commands with options that act. Their arguments must be readable as written: see _opaque().
+SENSITIVE = frozenset({"sort", "uniq", "tree", "file", "rg", "find", "git", "printf", "test", "["})
+# The shell may do arithmetic on these arguments, and arithmetic on a hostile text can run a program.
+ARITHMETIC = frozenset({"printf", "test", "["})
 FIND_WRITERS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"})
 # command: (short option letters, long option prefixes, so that abbreviations match too)
 RISKY_OPTIONS = {
     "sort": ("o", ("--o", "--co")),
-    "tree": ("o", ()),
+    "tree": ("oR", ()),
     "file": ("C", ("--com",)),
     "rg": ("", ("--pre", "--hostname-bin")),
+    "printf": ("v", ()),
+    "test": ("v", ()),
+    "[": ("v", ()),
 }
 GIT_READ_ONLY = frozenset({"status", "diff", "log", "show", "rev-parse", "ls-files", "blame",
                            "describe", "shortlog", "grep"})
 GIT_LIST_ONLY = frozenset({"branch", "remote", "tag"})
+GIT_LIST_OPTION = re.compile(
+    r"-[arlv]+|--(all|remotes|list|verbose|show-current|(no-)?merged|(sort|format|color|column)=.*)")
 GIT_SAFE_GLOBALS = frozenset({"--no-pager", "-P"})
+EXPANSION = re.compile(r"\$[\w{@*#?!$=~^+-]")
+GLOB = re.compile(r"[*?\[]")
 
 
 def _opaque(arg):
-    """The shell may expand this into an option we can't see ($'-o', {-delete,x})."""
-    return arg.startswith(("$", "{")) or (arg.startswith("-") and bool(set("${") & set(arg)))
+    """The shell may turn this into an option we can't see (*, $x, $'-o', {-delete,x})."""
+    return (arg.startswith(("$", "{", "*", "?", "[")) or bool(EXPANSION.search(arg))
+            or (arg.startswith("-") and bool(set("{*?[") & set(arg))))
 
 
 def _has_option(args, letters, prefixes):
@@ -31,6 +46,17 @@ def _has_option(args, letters, prefixes):
     return False
 
 
+def git_folders(args):
+    """The folders given with git -C, in order."""
+    out, i = [], 0
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] == "-C":
+            out += args[i + 1:i + 2]
+            i += 1
+        i += 1
+    return out
+
+
 def _git_reason(args):
     i = 0
     while i < len(args) and args[i].startswith("-"):
@@ -41,7 +67,7 @@ def _git_reason(args):
         else:
             return f"git option {args[i].split('=')[0]}"
     sub, rest = (args[i], args[i + 1:]) if i < len(args) else (None, [])
-    if sub not in GIT_READ_ONLY and not (sub in GIT_LIST_ONLY and all(a.startswith("-") for a in rest)):
+    if sub not in GIT_READ_ONLY and not (sub in GIT_LIST_ONLY and all(GIT_LIST_OPTION.fullmatch(a) for a in rest)):
         return f"git {sub}"
     if _has_option(rest, "", ("--ou",)):
         return f"git {sub} with an output file"
@@ -50,15 +76,21 @@ def _git_reason(args):
     return None
 
 
+def _uniq_output(args):
+    """What follows uniq's input file. On macOS that is the output file even if it starts with a dash."""
+    first = next((i for i, a in enumerate(args) if not a.startswith("-")), len(args))
+    return args[first + 1:]
+
+
 def unsafe_reason(name, args):
     """Why this listed command isn't read-only with these arguments, or None."""
-    if name in SENSITIVE and any(_opaque(a) for a in args):
+    if name in SENSITIVE and any(_opaque(a) or (name in ARITHMETIC and GLOB.search(a)) for a in args):
         return f"{name} with an argument the shell expands"
     if name == "git":
         return _git_reason(args)
     if name == "find" and FIND_WRITERS & set(args):
         return "find with an action"
-    if name == "uniq" and (sum(not a.startswith("-") for a in args) > 1 or any(set("{*?[") & set(a) for a in args)):
+    if name == "uniq" and (_uniq_output(args) or any(set("{*?[") & set(a) for a in args)):
         return "uniq with an output file"
     if name in RISKY_OPTIONS and _has_option(args, *RISKY_OPTIONS[name]):
         return f"{name} with an option that writes or runs something"
@@ -68,7 +100,7 @@ def unsafe_reason(name, args):
 def output_files(name, args):
     """Files a listed command writes through its own options (best effort)."""
     if name == "uniq":
-        return [a for a in args if not a.startswith("-")][1:]
+        return _uniq_output(args)
     if name not in ("sort", "tree", "git"):
         return []
     out = []

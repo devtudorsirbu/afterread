@@ -17,6 +17,7 @@ class Config:
     trusted_mcp: frozenset
     untrusted_paths: tuple
     canaries: tuple
+    canary_file: Path | None = None
 
 
 def _split(value):
@@ -33,6 +34,7 @@ def from_env(env, cwd):
     project_dir = Path(env.get("CLAUDE_PROJECT_DIR") or cwd)
     trusted = frozenset(t.strip() for t in env.get("GATE_TRUSTED_MCP", "").split(",") if t.strip())
     untrusted = tuple(Path(p) for p in _split(env.get("GATE_UNTRUSTED_PATHS", "")))
+    canary_file = env.get("GATE_CANARY_FILE")
     return Config(
         policy=policy,
         state_dir=state_dir,
@@ -40,7 +42,8 @@ def from_env(env, cwd):
         home=home,
         trusted_mcp=trusted,
         untrusted_paths=untrusted,
-        canaries=_load_canaries(env.get("GATE_CANARY_FILE")),
+        canaries=_load_canaries(canary_file),
+        canary_file=Path(canary_file) if canary_file else None,
     )
 
 

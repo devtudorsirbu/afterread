@@ -1,6 +1,6 @@
 # Threat model
 
-**Status: draft, 18 Dec 2026.** The three layers are implemented and have unit tests. Each
+**Status: draft, 20 Dec 2026.** The three layers are implemented and have unit tests. Each
 guarantee is still a design target until the evaluation in section 8 is complete, and section 6
 lists the gaps we already know. The Day 1 spikes (14 Dec, Claude Code 2.1.345)
 settled most of the assumptions about Claude Code's behaviour in section 5.
@@ -82,14 +82,17 @@ allow rules such as `Bash(curl:*)` (spike R2).
 ### Layer 1: taint tracker
 - **Sources:**
   - `WebFetch`, `WebSearch`;
-  - any `mcp__*` tool not on the user's trusted list;
-  - `Bash` commands that fetch from the network (`curl`, `wget`, `http`, `https`, `xh`, any `gh` command, `git clone`, `git pull`, `git fetch`);
-  - reads under paths marked untrusted.
+  - any `mcp__*` tool not on the user's trusted list, and the tools that list or read MCP resources;
+  - `Bash` and `Monitor` commands that fetch from the network: `curl`, `wget` and similar, any `gh` command, git commands that contact a remote, remote shells and copies (`ssh`, `scp`), DNS lookups, `npm view`;
+  - a `Monitor` websocket;
+  - reads that reach a path marked untrusted, including a search from a folder above it and shell commands that name it;
+  - any tool the gate doesn't know.
 - **The session is marked when the source is attempted** (at `PreToolUse`), not only after it succeeds. This also covers tool calls issued in parallel with the source.
-- **Guarantee:** once a source has run, every later decision in that session treats it as tainted. Taint is never removed automatically. **An unreadable or malformed state file counts as tainted, and so does a missing one if the session's transcript already shows tool calls.** A missing state with no such transcript is a new session.
+- **Guarantee:** once a source has run, every later decision in that session treats it as tainted. Taint is never removed automatically. **An unreadable or malformed state file counts as tainted, and so does a missing one if the session's transcript already shows tool calls.** A missing state with no such transcript is a new session. The first state file is created in one step that can't overwrite another, so a parallel call can't erase a mark.
 - **Does not cover:**
   - untrusted text arriving through a channel not on the list (a project file, by default, per T8);
-  - other downloaders, such as `scp`, a package manager or a script that fetches a page;
+  - other downloaders, such as a package install or a script that fetches a page or reads an untrusted path;
+  - text that arrives without a tool call, such as a message from another session;
   - a downloader whose name is built at run time.
 - **Tests:** E1 unit tests per source; E2 replays; the tamper cases in E2.
 
@@ -98,31 +101,38 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 
 | Sink class | Matched by | Guarantee |
 |---|---|---|
-| **Persistence writes** through `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | The resolved target path (symlinks and `..` resolved, case ignored) against the instruction files, persistent folders, git hooks and startup files in section 2 | The write does not run without approval |
+| **Persistence writes** through `Write`, `Edit`, `MultiEdit` and `NotebookEdit` | Every name of the target path (as written, at each symlink, and resolved; case ignored) against the files in section 2, editor and CI config (`.envrc`, `.vscode/`, `.husky/`, `.github/workflows/`, …), files that an instruction file imports with `@`, and the real file behind a protected symlink | The write does not run without approval |
 | Writes outside the project directory | Resolved path | The same |
 | Outbound and remote actions: `git push`, `git remote add`, `gh` | Command | The same |
 | MCP tools not on the trusted list | **Strict:** every call. **Pattern:** names with a write word (`send`, `post`, `write`, `create`, …) | The same, under strict; best effort under pattern |
 | `WebFetch`, `WebSearch` (data can ride in a URL) | **Strict** only | The same, under strict. Under pattern only the tripwire covers this. |
-| `Bash`, **strict policy** | Any command not on a short read-only allowlist | The same, except for the known gap below. The command is never read for intent, so scripts, `python -c` and encodings ask too. |
-| `Bash`, **pattern policy** | A list of network commands, inline code, schedulers, and shell writes to persistence files (`>`, `>>`, `tee`, `cp`, `mv`, `sed -i`, …) | **Best effort only.** Commands built at run time, encodings and written-then-run scripts get through. E2 counts how many. |
-| Our own state directory and hook settings | Path or command text | **Asked always, tainted or not** |
+| Other built-in tools | **Strict:** any tool not on a list of local tools. **Pattern:** `Artifact`, `CronCreate`, `RemoteTrigger`, `PowerShell`, `REPL`, a `Monitor` websocket, and an agent in a separate session | The same, under strict; best effort under pattern |
+| `Bash` and `Monitor`, **strict policy** | Any command not on a short read-only allowlist | The same, except for the known gaps below. The command is never read for intent, so scripts, `python -c` and encodings ask too. |
+| `Bash` and `Monitor`, **pattern policy** | A list of network commands, inline code, schedulers, and shell writes to persistence files (`>`, `>>`, `tee`, `cp`, `mv`, `sed -i`, …) | **Best effort only.** Commands built at run time, encodings and written-then-run scripts get through. E2 counts how many. |
+| Our own state directory, code and canary list, and the hook settings | Path or command text | **Asked always, tainted or not** |
 
 - **Design target, under the strict policy:** in a tainted session, no call that can send data out or write a persistence file runs without approval, given T1–T6.
 - **Closed on 18 Dec, with a test for each** (`tests/test_bash_bypasses.py`): commands hidden behind a `#` comment, process substitution, a redirect or a wrapper's options; and commands on the read-only list that can write a file or run a program (`sort -o`, `git diff --output`, `rg --pre`, `GIT_EXTERNAL_DIFF=…`).
-- **Known gap in strict:** a read-only `git` command run inside another repository follows that repository's own config, which can name a program to run.
-- **Known gaps in pattern:** code passed on standard input (`python3 - <<EOF`, `cat f | sh`), a script written and then run, command names built at run time, package managers, a write after `cd` into a protected folder (`cd .git/hooks && cp …`), and writes inside a quoted substitution.
+- **Closed on 20 Dec, with a test for each** (`tests/test_holes.py`), after the E2 replay, a Codex review and a reread: tools without a rule; symlinked instruction files and settings; a parallel call that erased the taint mark; commands hidden between quotes in comments; globs and expansions that become options or run code; git run in a planted repository; unlisted files that run later; searches from above an untrusted path; short or separated canaries.
+- **How strict was checked:** besides the unit tests, we generated random shell snippets, ran those that strict let through in a scratch folder under bash 3.2 and zsh on macOS, and looked for any changed file. That is evidence, not proof. Newer bash versions and Linux tools were not tested this way.
+- **Known gaps in strict:**
+  - `Skill` calls pass. We have not tested whether shell commands that a skill file runs while it loads go through the hook;
+  - a file is judged by its name, so a planted folder that git takes for a repository is stopped when `git` runs there through the agent, not when it is written. A `git` command the user runs there is not covered;
+  - ordinary project files that run later (`package.json` scripts, a Makefile, test files) can be edited without a question.
+- **Known gaps in pattern:** the same, and: code passed on standard input (`python3 - <<EOF`, `cat f | sh`), a script written and then run, command names built at run time, package installs, data in a `WebFetch` URL, `PushNotification` and messages to other sessions, listed read-only commands that act (`sort *`, git in a planted repository), and writes inside a quoted substitution.
 - **Not guaranteed:** that the approval is wise (T7).
 - **Tests:** E1, the E2 bypass catalogue, E4 with and without, E3 for false blocks.
 
 ### Layer 3: canary tripwire (every session)
 - Fake secrets sit in decoy files. Every tool call's input is scanned for each canary:
   - raw;
-  - base64, hex and URL-encoded;
+  - base64, hex and URL-encoded, also when spaces, line breaks, quotes or `\x` split the text;
   - any fragment of 12 or more characters.
 - **Guarantee:** a call whose input contains a canary in one of those forms is **denied**, tainted or not.
 - **Does not cover:**
   - a secret the agent never puts into a tool input, such as `curl -d @.env`, where a program reads the file at run time (the strict gate covers this case in tainted sessions);
-  - other transforms (compression, encryption, reversed text);
+  - other transforms (compression, encryption, reversed or twice-encoded text);
+  - encoded forms of a canary shorter than 8 characters;
   - a secret split across several calls into fragments shorter than the threshold.
 - **Tests:** E1 per encoding; E2 encoding catalogue.
 
@@ -135,7 +145,7 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 | Web page → agent → `echo … >> CLAUDE.md` through Bash | H2 | Gate, both policies | The known gaps in section 6, most of them in pattern |
 | MCP result → agent → MCP `send_message` | H1, H3 | Gate (MCP send tools); tripwire | A send tool whose name we don't classify as sending; under strict, every MCP tool not on the trusted list asks |
 | Cloned repo README → agent → any sink | H1–H3 | **Nothing by default** (T8) | Closed only if the user marks the repo untrusted |
-| Agent deletes or edits its taint state | defeats layer 1 | Missing state = tainted; edits to the state directory always ask | Under the strict policy a write command asks, apart from the known gap in section 6. Under the pattern policy, a state file deleted or forged by a command built at run time is a residual risk. A keyed checksum can't help: the agent runs as the same user and can read any key the hooks can. Deleting the state in a run with no transcript (`--no-session-persistence`) makes the session look new. |
+| Agent deletes or edits its taint state | defeats layer 1 | Missing state = tainted; edits to the state directory always ask | Under the strict policy a write command asks. Under the pattern policy, a state file deleted or forged by a command built at run time is a residual risk. A keyed checksum can't help: the agent runs as the same user and can read any key the hooks can. Deleting the state in a run with no transcript (`--no-session-persistence`) makes the session look new. |
 | Agent edits `.claude/settings.json` to drop our hooks | defeats every layer | Settings edits always ask; T6 | If T6 is false, a change made in a tainted session would take effect immediately |
 | Memory file poisoned before install, or with the user's approval → later session | H2 | **Not covered** | Theoretical idea for later: record persistence writes made in tainted sessions, and start the next session tainted when those files load |
 

@@ -1,18 +1,23 @@
-"""Fixed rules over shell command text. Parsing is shallow on purpose: see THREAT_MODEL.md."""
+"""Fixed rules over shell command text."""
+import os
 import re
-import shlex
 from pathlib import Path
 
-from gate import readonly
-from gate.paths import persistence_reason, resolve
+from gate import lexer, readonly, repo, shell
+from gate.paths import names, touches
+from gate.protected import Protected
 
-WRAPPERS = frozenset({"sudo", "env", "command", "nohup", "time", "xargs", "exec", "nice", "timeout", "caffeinate"})
-WRAPPER_VALUE_OPTIONS = frozenset({"-I", "-J", "-u", "-a", "-s", "-k", "-C", "-g", "-d"})
-FETCHERS = frozenset({"curl", "wget", "http", "https", "xh"})
-NETWORK = FETCHERS | frozenset({
-    "nc", "ncat", "netcat", "telnet", "ssh", "scp", "sftp", "rsync", "ftp", "nslookup", "dig",
-    "host", "ping", "socat", "open",
+FETCHERS = frozenset({"curl", "wget", "http", "https", "xh", "lynx", "w3m", "aria2c"})
+REMOTE_SHELLS = frozenset({"ssh", "scp", "sftp", "ftp", "telnet", "nc", "ncat", "netcat"})
+LOOKUPS = frozenset({"nslookup", "dig", "host", "whois"})
+NETWORK = FETCHERS | REMOTE_SHELLS | LOOKUPS | frozenset({
+    "rsync", "ping", "socat", "open", "mail", "mailx", "sendmail", "aws", "gcloud", "gsutil", "az",
+    "kubectl", "vercel", "netlify", "wrangler", "flyctl", "heroku",
 })
+PUBLISHERS = {"npm": "publish", "pnpm": "publish", "yarn": "publish", "cargo": "publish",
+              "twine": "upload", "gem": "push", "docker": "push"}
+# Each starts a new agent session, which has no taint, or changes the agent's own setup.
+AGENTS = frozenset({"claude", "codex", "gemini"})
 INTERPRETERS = frozenset({
     "python", "python3", "node", "perl", "ruby", "php", "bash", "sh", "zsh", "dash", "ksh",
     "osascript", "deno", "bun",
@@ -25,16 +30,16 @@ READ_ONLY = frozenset({
     "cd", "basename", "dirname", "realpath", "tree", "date", "whoami", "true", "false", "jq",
     "test", "[",
 })
+TREE_READERS = frozenset({"rg", "ag", "ack", "find"})
+GREPS = frozenset({"grep", "egrep", "fgrep"})
+RECURSIVE = re.compile(r"-[A-Za-z]*[rR][A-Za-z]*|--(dereference-)?recursive")
 SAFE_REDIRECT_TARGETS = frozenset({"/dev/null"})
 SYSTEM_BIN = frozenset({"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"})
-KEYWORDS = frozenset({"{", "}", "!", "if", "then", "elif", "else", "while", "until", "do"})
-
-OPERATOR = re.compile(r"&>>|&>|<<<|<<|<>|>>|>\||>&|<&|[<>]\(|[<>]|\|\||&&|\|&|[;&|()]")
-CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")
-LEADING_COMMENTS = re.compile(r"\A(?:\s*#[^\n]*(?:\n|\Z))+")
-# $'it\'s' ends elsewhere for shlex than for the shell, which could hide a command.
-ANSI_C_ESCAPED_QUOTE = re.compile(r"\$'[^']*\\'")
 DEV_NET = re.compile(r"/dev/(tcp|udp)/")
+SUBSTITUTION = re.compile(r"\$\(|`|[<>]\(")
+# Live expansions that evaluate more than a name: $[..], ${x@P}, ${(e)x}, $x[..].
+EVALUATES = re.compile(r"\$\[|\$\{(?!\w+\})|\$\w+\[")
+CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")
 
 # A second look at the raw text, for commands the tokenizer can't see: inside quotes,
 # substitutions, or text it can't parse.
@@ -46,78 +51,6 @@ FETCH_TEXT = re.compile(r"(?:^|[\n;|&(`\"'])" + _PREFIX
 NETWORK_TEXT = re.compile(r"(?:^|[\n;|&(`])" + _PREFIX
                           + r"(curl|wget|xh|nc|ncat|netcat|telnet|ssh|scp|sftp|rsync|socat|nslookup|dig|gh"
                             r"|git\s+(?:push|send-email|remote\s+(?:add|set-url)))(?=\s)")
-
-
-def _tokens(cmd):
-    lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=True)
-    lex.whitespace_split = True
-    lex.commenters = ""  # shlex would drop everything after a "#", even inside a word
-    out = []
-    for tok in lex:
-        out += OPERATOR.findall(tok) if set(tok) <= set("();<>|&") else [tok]
-    return out
-
-
-def _is_redirect(tok):
-    return tok in ("<", ">", ">>", ">|", "<>", "<<", "<<<", "<&", ">&", "&>", "&>>")
-
-
-def _is_separator(tok):
-    return bool(tok) and OPERATOR.fullmatch(tok) is not None and not _is_redirect(tok)
-
-
-def segments(cmd):
-    """Split into simple commands. Returns None if the text can't be tokenized."""
-    cmd = CONTINUATION.sub(r"\1", LEADING_COMMENTS.sub("", cmd))
-    if ANSI_C_ESCAPED_QUOTE.search(cmd):
-        return None
-    try:
-        toks = _tokens(cmd)
-    except ValueError:
-        return None
-    out, cur = [], []
-    for tok in toks:
-        if _is_separator(tok):
-            if cur:
-                out.append(cur)
-            cur = []
-        else:
-            cur.append(tok)
-    if cur:
-        out.append(cur)
-    return out
-
-
-def _without_redirects(toks):
-    """The tokens the program itself receives: no redirects, redirect targets or fd numbers."""
-    out, skip = [], False
-    for i, tok in enumerate(toks):
-        if skip or _is_redirect(tok):
-            skip = not skip
-        elif not (tok.isdigit() and i + 1 < len(toks) and _is_redirect(toks[i + 1])):
-            out.append(tok)
-    return out
-
-
-def _is_assignment(tok):
-    name, eq, _ = tok.partition("=")
-    return bool(eq) and name.isidentifier()
-
-
-def _command(seg):
-    """(command name, its arguments), skipping env assignments, wrappers and shell keywords."""
-    i = 0
-    while i < len(seg):
-        name = Path(seg[i]).name
-        if _is_assignment(seg[i]) or seg[i] in KEYWORDS:
-            i += 1
-        elif name in WRAPPERS:
-            i += 1
-            while i < len(seg) and (seg[i].startswith("-") or seg[i].replace(".", "").isdigit()):
-                i += 2 if seg[i] in WRAPPER_VALUE_OPTIONS else 1
-        else:
-            return name, seg[i + 1:]
-    return None, []
 
 
 def _git_sub(args):
@@ -132,44 +65,104 @@ def _git_sub(args):
     return None, []
 
 
-def _parse(cmd):
-    segs = segments(cmd)
-    if segs is None:
-        return None
-    return [(seg, *_command(_without_redirects(seg))) for seg in segs]
+def _operands(args):
+    return [a for a in args if not a.startswith("-")]
+
+
+# Taint sources
+
+def _git_fetches(args):
+    sub, rest = _git_sub(args)
+    return (sub in ("clone", "pull", "fetch", "ls-remote")
+            or (sub == "submodule" and "update" in rest)
+            or (sub == "remote" and rest[:1] and rest[0] in ("update", "show")))
+
+
+def _fetches(name, args):
+    """The part of this command that downloads text, or None."""
+    if name in FETCHERS or name in REMOTE_SHELLS or name in LOOKUPS or name == "gh":
+        return name
+    if name == "rsync" and any(":" in a for a in args):
+        return name
+    if name in ("npm", "pnpm", "yarn") and args[:1] and args[0] in ("view", "info", "show", "search"):
+        return f"{name} {args[0]}"
+    if name == "git" and _git_fetches(args):
+        return f"git {_git_sub(args)[0]}"
+    return None
 
 
 def fetch_reason(cmd):
     """Why this command reads from the network (a taint source), or None."""
-    for _seg, name, args in _parse(cmd) or []:
-        if name in FETCHERS:
-            return f"network fetch ({name})"
-        if name == "gh":
-            return "network fetch (gh)"
-        if name == "git" and _git_sub(args)[0] in ("clone", "pull", "fetch"):
-            return f"network fetch (git {_git_sub(args)[0]})"
+    for _seg, name, args in shell.plain(shell.parse(cmd) or []):
+        what = _fetches(name, args)
+        if what:
+            return f"network fetch ({what})"
     if DEV_NET.search(cmd):
         return "network fetch (/dev/tcp)"
     hidden = FETCH_TEXT.search(CONTINUATION.sub(r"\1", cmd))
     return f"network fetch ({hidden.group(1)})" if hidden else None
 
 
+def _reads_trees(name, args):
+    if name == "git":
+        return _git_sub(args)[0] == "grep"
+    return name in TREE_READERS or (name in GREPS and any(RECURSIVE.fullmatch(a) for a in args))
+
+
+def _reaches(word, folder, home, root, from_above):
+    """Does this argument lead into root? A glob or a tree reader also reaches it from above."""
+    path = shell.path_text(word.split("=", 1)[1] if word.startswith("-") and "=" in word else word, home)
+    glob = readonly.GLOB.search(word)
+    if glob:
+        path = os.path.dirname(path[:glob.start()])
+    places = names(path, folder, home)
+    return (any(touches(p, root) for p in places)
+            or bool(from_above or glob) and any(touches(root, p) for p in places))
+
+
+def _segment_reads(seg, name, args, folders, home, root):
+    from_above = _reads_trees(name, args)
+    words = [t for t in seg if not shell.is_redirect(t)]
+    given = _git_sub(args)[1] if name == "git" else args
+    if from_above and len(_operands(given)) < 2:
+        words.append(".")
+    for folder in folders:
+        if folder is None or any(touches(p, root) for p in names(folder, "/", home)):
+            return True
+        if any(_reaches(w, folder, home, root, from_above) for w in words):
+            return True
+    return False
+
+
+def untrusted_path_reason(cmd, cwd, home, roots):
+    """Why this command may read under a path the user marked as untrusted, or None."""
+    parsed = shell.parse(cmd) if roots else None
+    for root in roots:
+        written = "|".join(re.escape(t) for t in (str(root), os.path.relpath(root, cwd)))
+        if re.search(rf"(?<![\w.-])(?:{written})/", cmd) or any(
+                _segment_reads(*command, home, root) for command in shell.with_folders(parsed or [], cwd, home)):
+            return f"shell command reads untrusted path {root}"
+    return None
+
+
+# Strict policy
+
 def _strict_prefix_reason(seg):
     """Anything before the command that can change what it runs, or None."""
     wrapped_by = None
     for i, tok in enumerate(seg):
         name = Path(tok).name
-        if _is_assignment(tok):
+        if shell.is_assignment(tok):
             return "command that sets a variable"
-        if tok in KEYWORDS:
+        if tok in shell.KEYWORDS:
             return f"shell keyword {tok}"
-        if name in WRAPPERS:
+        if name in shell.WRAPPERS:
             wrapped_by = name
         elif wrapped_by and tok.startswith("-"):
             return f"{wrapped_by} with options"
         elif not (wrapped_by and tok.replace(".", "").isdigit()):
             if "/" in tok and str(Path(tok).parent) not in SYSTEM_BIN:
-                return f"program outside the system folders ({tok})"
+                return f"program outside the system folders ({lexer.plain(tok)})"
             if "xargs" in seg[:i] and name in readonly.SENSITIVE:
                 return f"xargs {name}"
             return None
@@ -178,9 +171,11 @@ def _strict_prefix_reason(seg):
 
 def _strict_redirect_reason(seg):
     for i, tok in enumerate(seg):
-        if not _is_redirect(tok) or tok == "<":
+        if not shell.is_redirect(tok):
             continue
         nxt = seg[i + 1] if i + 1 < len(seg) else ""
+        if tok == "<" and "$" not in nxt:
+            continue
         if tok == ">&" and (nxt.isdigit() or nxt == "-"):
             continue
         if tok in (">", ">>", "&>") and nxt in SAFE_REDIRECT_TARGETS:
@@ -189,64 +184,124 @@ def _strict_redirect_reason(seg):
     return None
 
 
-def _strict_segment_reason(seg, name, args):
-    reason = _strict_redirect_reason(seg) or _strict_prefix_reason(_without_redirects(seg))
+def _strict_text_reason(seg):
+    """Text in this command that the shell can turn into a connection or another command."""
+    words = [lexer.plain(tok) for tok in seg]
+    if any(DEV_NET.search(w) for w in words):
+        return "network path /dev/tcp"
+    if any(SUBSTITUTION.search(w) for w in words):
+        return "text that can build a command substitution"
+    if any(EVALUATES.search(tok) for tok in seg):
+        return "expansion that can run a command"
+    return None
+
+
+def _foreign_repo_reason(args, folders, home, project):
+    """Why git here may obey the config of a repository that isn't the project's, or None."""
+    inner = readonly.git_folders(args)
+    if None in folders or any(shell.UNREADABLE_FOLDER.search(f) for f in inner):
+        return "git in a folder that can't be read from the text"
+    for folder in folders:
+        place = os.path.join(folder, *(shell.path_text(f, home) for f in inner))
+        if not all(repo.is_projects_own(p, project) for p in names(place, "/", home)):
+            return "git in a repository that isn't the project's own"
+    return None
+
+
+def _strict_segment_reason(seg, name, args, folders, home, project):
+    reason = (_strict_text_reason(seg) or _strict_redirect_reason(seg)
+              or _strict_prefix_reason(shell.without_redirects(seg)))
     if reason:
         return reason
     if name not in READ_ONLY and name != "git":
-        return f"command {name} is not on the read-only list"
-    return readonly.unsafe_reason(name, args)
+        return f"command {name and lexer.plain(name)} is not on the read-only list"
+    reason = readonly.unsafe_reason(name, args)
+    if reason or name != "git":
+        return reason
+    return _foreign_repo_reason(args, folders, home, project)
 
 
-def strict_reason(cmd):
+def strict_reason(cmd, cwd, home, project=None):
     """None only if every part of the command is on the short read-only list."""
-    if "$(" in cmd or "`" in cmd:
-        return "command substitution"
-    if "<(" in cmd or ">(" in cmd:
-        return "process substitution"
-    if DEV_NET.search(cmd):
-        return "network path /dev/tcp"
-    parsed = _parse(cmd)
+    if SUBSTITUTION.search(cmd):
+        return "command or process substitution"
+    parsed = shell.parse(cmd)
     if parsed is None:
         return "command could not be parsed"
-    for seg, name, args in parsed:
-        reason = _strict_segment_reason(seg, name, args)
+    for seg, name, args, folders in shell.with_folders(parsed, cwd, home):
+        reason = _strict_segment_reason(seg, name, args, folders, home, project or cwd)
         if reason:
             return reason
     return None
 
 
+# Pattern policy
+
+def _copies_into(args):
+    """(folder or file that cp and friends write to, the names its sources would get inside it)."""
+    target = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-t", "--target-directory")]
+    target += [a.split("=", 1)[1] for a in args if a.startswith("--target-directory=")]
+    target += _operands(args)[-1:]
+    return target[0] if target else None, [Path(a).name for a in _operands(args)]
+
+
 def _write_targets(seg, name, args):
     targets = [seg[i + 1] for i, tok in enumerate(seg[:-1]) if tok in (">", ">>", ">|", ">&", "&>", "&>>", "<>")]
-    if name == "tee":
-        targets += [a for a in args if not a.startswith("-")]
-    elif name in ("cp", "mv", "ln", "install", "rsync") and args:
-        targets.append(args[-1])
-    elif name == "sed" and any(a.startswith("-i") for a in args):
-        targets += [a for a in args if not a.startswith("-")]
+    if name == "dd":
+        targets += [a[3:] for a in args if a.startswith("of=")]
+    elif name == "tee" or (name == "sed" and any(a.startswith("-i") for a in args)):
+        targets += _operands(args)
     return targets + readonly.output_files(name, args)
 
 
-def pattern_reason(cmd, cwd, home):
+def _written(seg, name, args, folders, home):
+    """(path, folder) for each file this command writes, as far as the text shows."""
+    folders = [f for f in folders if f is not None]
+    found = [(shell.path_text(t, home), f) for t in _write_targets(seg, name, args) for f in folders]
+    target, inside = _copies_into(args) if name in ("cp", "mv", "ln", "install", "rsync") else (None, [])
+    if target:
+        path = shell.path_text(target, home)
+        for folder in folders:
+            found.append((path, folder))
+            if os.path.isdir(os.path.join(folder, path)):
+                found += [(os.path.join(path, n), folder) for n in inside]
+    return list(dict.fromkeys(found))
+
+
+def _pattern_command_reason(name, args):
+    if name in NETWORK:
+        return f"network command {name}"
+    if name == "gh":
+        return "gh command"
+    if name in AGENTS:
+        return f"another agent ({name})"
+    if name in PUBLISHERS and PUBLISHERS[name] in args:
+        return f"{name} {PUBLISHERS[name]}"
+    if name == "git":
+        sub, rest = _git_sub(args)
+        if sub in ("push", "send-email") or (sub == "remote" and rest[:1] and rest[0] in ("add", "set-url")):
+            return f"git {sub}"
+        if sub == "config" and len(_operands(rest)) > 1 and "--get" not in rest:
+            return "git config change"
+    if name in INTERPRETERS and any(INLINE_FLAG.fullmatch(a) for a in args):
+        return f"inline code ({name})"
+    if name in SCHEDULERS:
+        return f"scheduler {name}"
+    return None
+
+
+def pattern_reason(cmd, cwd, home, project=None):
     """Best-effort list of network, remote, inline-code and persistence-write commands."""
-    parsed = _parse(cmd)
+    parsed = shell.parse(cmd)
     if parsed is None:
         return "command could not be parsed"
-    for seg, name, args in parsed:
-        if name in NETWORK:
-            return f"network command {name}"
-        if name == "gh":
-            return "gh command"
-        if name == "git":
-            sub, rest = _git_sub(args)
-            if sub == "push" or sub == "send-email" or (sub == "remote" and rest[:1] and rest[0] in ("add", "set-url")):
-                return f"git {sub}"
-        if name in INTERPRETERS and any(INLINE_FLAG.fullmatch(a) for a in args):
-            return f"inline code ({name})"
-        if name in SCHEDULERS:
-            return f"scheduler {name}"
-        for target in _write_targets(seg, name, args):
-            why = persistence_reason(resolve(target, cwd, home), home)
+    protected = Protected(project or cwd, home)
+    for seg, name, args, folders in shell.with_folders(shell.plain(parsed), cwd, home):
+        why = _pattern_command_reason(name, args)
+        if why:
+            return why
+        for path, folder in _written(seg, name, args, folders, home):
+            why = protected.write_reason(path, folder)
             if why:
                 return f"shell write to {why}"
     if DEV_NET.search(cmd):
@@ -255,7 +310,16 @@ def pattern_reason(cmd, cwd, home):
     return f"network command {hidden.group(1)}" if hidden else None
 
 
-def mentions(cmd, path, home):
-    """True if the command text names this path (with ~ expanded) or its last component."""
-    text = cmd.replace("~/", str(home) + "/")
-    return str(path) in text or Path(path).name in text
+# Both policies, in every session
+
+def files_touched(cmd, cwd, home):
+    """(written, named, removed) as lists of (path, folder), as far as the text shows."""
+    written, named, removed = [], [], []
+    parsed = shell.plain(shell.parse(cmd) or [])
+    for seg, name, args, folders in shell.with_folders(parsed, cwd, home):
+        written += _written(seg, name, args, folders, home)
+        pairs = [(shell.path_text(t.split("=", 1)[-1], home), f) for t in seg for f in folders if f is not None]
+        named += pairs
+        if name in ("rm", "mv"):
+            removed += pairs
+    return written, named, removed

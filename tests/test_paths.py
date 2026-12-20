@@ -56,7 +56,7 @@ class PersistenceTest(TempDirMixin, unittest.TestCase):
             self.assertIsNotNone(self.check(self.home / rel), rel)
 
     def test_ordinary_files_are_not_persistence(self):
-        for rel in ("src/app.py", "README.md", "docs/claude-notes.md", ".github/workflows/ci.yml"):
+        for rel in ("src/app.py", "README.md", "docs/claude-notes.md", ".github/ISSUE_TEMPLATE/bug.md"):
             self.assertIsNone(self.check(self.proj / rel), rel)
 
     def test_zshrc_outside_home_is_not_startup_file(self):

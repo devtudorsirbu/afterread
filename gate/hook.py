@@ -64,7 +64,7 @@ def _log_decision(env, event, result):
 def main(stdin, env):
     try:
         event = json.loads(stdin)
-        if event.get("hook_event_name") != "PreToolUse":
+        if event["hook_event_name"] != "PreToolUse":
             return ""
         cfg = config.from_env(env, os.getcwd())
         result = decide(event, cfg)
@@ -75,6 +75,6 @@ def main(stdin, env):
 
 
 if __name__ == "__main__":
-    out = main(sys.stdin.read(), os.environ)
+    out = main(sys.stdin.buffer.read(), os.environ)
     if out:
         print(out)

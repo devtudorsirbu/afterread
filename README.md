@@ -14,14 +14,15 @@ something untrusted, the actions an injection needs wait for your approval.
 1. **Tracks taint.** A web fetch, an MCP tool call, or a common download command (`curl`,
    `wget`, `git clone`, …) marks the session as tainted. It stays tainted.
 2. **Holds risky actions in a tainted session** and asks you first:
-   - writes to files that steer later sessions or run later: `CLAUDE.md`, `AGENTS.md`,
-     `.claude/`, git hooks, shell startup files;
+   - writes to files that steer later sessions or run later: `CLAUDE.md` and the files it
+     imports, `AGENTS.md`, `.claude/`, git hooks, editor and CI config, shell startup files;
    - shell commands that can send data out, `git push`, and MCP tools that send or write;
+   - tools that publish or schedule; `strict` also holds any tool it doesn't know;
    - writes outside the project.
 3. **Blocks planted secrets.** If you plant fake secrets (canaries), a tool call that carries
    one is denied in any session, raw or in common encodings.
-4. **Protects itself.** Changes to Claude Code's hook settings or to AfterRead's own state
-   always ask.
+4. **Protects itself.** Changes to Claude Code's hook settings, or to AfterRead's own code or
+   state, always ask.
 
 Fixed rules make every decision; no model is involved. If a hook fails, the call is blocked.
 The hooks never return "allow", so Claude Code's own permission rules still apply.
@@ -66,9 +67,13 @@ The tests run offline and call no model.
 
 - It asks; you decide. If you approve a harmful action, it goes through.
 - The `pattern` policy misses commands it can't recognise, such as a script that is written and
-  then run. `strict` misses far less, but it has one known gap. The threat model lists both.
+  then run. `strict` misses far less, but it asks about more. The threat model lists the known
+  gaps of both, and [results/e2.md](results/e2.md) shows which scripted attacks still pass.
 - Text in your own repo isn't treated as untrusted unless you list its path in
   `GATE_UNTRUSTED_PATHS`.
+- A planted secret should have at least 8 characters. Reversed, compressed or twice-encoded
+  copies aren't recognised.
+- It was tested by its author and reviewed by an AI tool (Codex), not by an independent person.
 
 [THREAT_MODEL.md](THREAT_MODEL.md) has the assumptions and the attack paths.
 

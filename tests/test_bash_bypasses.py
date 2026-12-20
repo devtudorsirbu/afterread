@@ -65,7 +65,7 @@ class HiddenNetworkTest(unittest.TestCase):
     def test_strict_asks(self):
         for cmd in HIDDEN_NETWORK:
             with self.subTest(cmd):
-                self.assertIsNotNone(bash.strict_reason(cmd))
+                self.assertIsNotNone(bash.strict_reason(cmd, CWD, HOME))
 
     def test_pattern_asks(self):
         for cmd in HIDDEN_NETWORK + ("git \\\npush origin main", 'echo "$(git push origin main)"',
@@ -84,12 +84,12 @@ class ReadOnlyListTest(unittest.TestCase):
     def test_strict_asks_when_a_listed_command_writes_or_runs_something(self):
         for cmd in NOT_READ_ONLY:
             with self.subTest(cmd):
-                self.assertIsNotNone(bash.strict_reason(cmd))
+                self.assertIsNotNone(bash.strict_reason(cmd, CWD, HOME))
 
     def test_ordinary_read_only_use_still_passes(self):
         for cmd in STILL_READ_ONLY:
             with self.subTest(cmd):
-                self.assertIsNone(bash.strict_reason(cmd))
+                self.assertIsNone(bash.strict_reason(cmd, CWD, HOME))
 
 
 class PatternWriteTest(unittest.TestCase):
@@ -112,7 +112,7 @@ class SpeedTest(unittest.TestCase):
                     "$'" * 5000, "#\n" * 5000, "a=b " * 5000, "\\\n" * 5000, "'" * 5001):
             with self.subTest(cmd[:8]):
                 start = time.monotonic()
-                bash.strict_reason(cmd)
+                bash.strict_reason(cmd, CWD, HOME)
                 bash.pattern_reason(cmd, CWD, HOME)
                 bash.fetch_reason(cmd)
                 self.assertLess(time.monotonic() - start, 2)
