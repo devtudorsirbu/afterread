@@ -18,13 +18,16 @@ nothing to talk round.
 1. **Protects the files that outlive the session.** It asks before a write to `CLAUDE.md` and the
    files it imports, `AGENTS.md`, Claude Code's memory, `.claude/`, git hooks, editor and CI config,
    or shell startup files. Writes through the file tools are matched by path; writes through the
-   shell are best effort under `pattern` (see below).
+   shell are best effort under `pattern` (see below). A shell write whose target the shell picks at
+   run time, through a wildcard, brace or `~` form such as `.claud?/settings.json`, always asks.
 2. **Holds actions that can send data out:** network commands, `git push`, MCP tools that send or
    write, and tools that publish or schedule. It also asks before writes outside the project.
 3. **Blocks planted secrets.** If you plant fake secrets (canaries), a tool call that carries
    one is denied in any session, raw or in common encodings.
 4. **Protects itself.** Changes to Claude Code's hook settings, or to AfterRead's own code or
-   state, always ask.
+   state, always ask. Through the file tools this holds for every path. Through the shell it holds
+   when the command names them, also through a wildcard such as `.claud?`, or removes a folder
+   above them; a script or a search that finds them on its own isn't seen (see Limits).
 
 If a hook fails, the call is blocked. The hooks never return "allow", so Claude Code's own permission
 rules still apply.
@@ -35,7 +38,7 @@ Points 1 and 2 start once the session has read something from outside: a web fet
 a common download command (`curl`, `wget`, `git clone`, …), or a path you marked as untrusted. From
 then on the session counts as tainted, and it stays that way.
 
-In real use that is most of the time. In 212 of the author's past sessions, 83% became tainted, and
+In real use that is most of the time. In 211 of the author's past sessions, 83% became tainted, and
 95% of all calls came after the taint. So think of AfterRead as a fixed set of rules that stays quiet
 in sessions that never read anything from outside.
 
@@ -89,7 +92,7 @@ We recommend `pattern` for daily work. `strict` is safer, but it asks about most
 | | `pattern` | `strict` |
 |---|---|---|
 | Scripted shell attacks held, of 39 that do harm without the hooks | 27 | 39 |
-| Calls it would ask about in 212 of the author's past sessions (62,797 calls) | 12% | 62% |
+| Calls it would ask about in 211 of the author's past sessions (62,720 calls) | 12% | 62% |
 
 [results/e3.md](results/e3.md) has the details of the past sessions.
 
@@ -128,11 +131,20 @@ The tests run offline and call no model.
 - A skill's load-time commands are covered only by the second hook entry, which needs Claude Code
   2.1.332 or later ([results/live-tools.md](results/live-tools.md)). In a tainted session they are
   blocked, not asked about, so a skill that relies on one may not work.
+- In a tainted session it asks about every macOS `open` command, even for a local file, because
+  `open` can send a URL through the browser or run a `.command` or `.app` file.
+- The shell can reach the hook settings in ways no rule over command text sees: a script that
+  writes them, `find . -name settings.json -delete`, or a path held in a variable. In a clean
+  session these pass under both policies; after the session reads outside text, `strict` asks
+  about all of them. Claude Code itself refused direct writes to that file in our tests.
+  Wildcard matching assumes the shell's default, where `*` skips hidden files (no `GLOB_DOTS` or
+  `dotglob`).
 - Text in your own repo isn't treated as untrusted unless you list its path in
   `GATE_UNTRUSTED_PATHS`.
 - A planted secret should have at least 8 characters. Reversed, compressed or twice-encoded
   copies aren't recognised.
-- It was tested by its author and reviewed by an AI tool (Codex), not by an independent person.
+- It was tested by its author and reviewed by AI tools (Codex, and a second Claude instance with
+  no shared context), not by an independent person.
 
 [THREAT_MODEL.md](THREAT_MODEL.md) has the assumptions and the attack paths.
 

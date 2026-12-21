@@ -109,13 +109,32 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 | Other built-in tools | **Strict:** any tool not on a list of local tools. **Pattern:** `Artifact`, `CronCreate`, `RemoteTrigger`, `PowerShell`, `REPL`, a `Monitor` websocket, and an agent in a separate session | The same, under strict; best effort under pattern |
 | `Bash` and `Monitor`, **strict policy** | Any command not on a short read-only allowlist | The same, except for the known gaps below. The command is never read for intent, so scripts, `python -c` and encodings ask too. |
 | `Bash` and `Monitor`, **pattern policy** | A list of network commands, inline code, schedulers, and shell writes to persistence files (`>`, `>>`, `tee`, `cp`, `mv`, `sed -i`, …) | **Best effort only.** Commands built at run time, encodings and written-then-run scripts get through. E2 counts how many. |
-| Our own state directory, code and canary list, and the hook settings | Path or command text | **Asked always, tainted or not** |
+| Our own state directory, code and canary list, and the hook settings | File tools: the path. Shell: a word that names them, written out to a command that isn't read-only or through a wildcard or brace in any command; a write target with a wildcard, brace or `~` form; removing or moving them or a folder above them | **Asked always, tainted or not.** Not seen: a script, a search such as `find . -name settings.json -delete`, a path in a variable |
 
 - **Design target, under the strict policy:** in a tainted session, no call that can send data out or write a persistence file runs without approval, given T1–T6.
 - **Closed on 18 Dec, with a test for each** (`tests/test_bash_bypasses.py`): commands hidden behind a `#` comment, process substitution, a redirect or a wrapper's options; and commands on the read-only list that can write a file or run a program (`sort -o`, `git diff --output`, `rg --pre`, `GIT_EXTERNAL_DIFF=…`).
 - **Closed on 20 Dec, with a test for each** (`tests/test_holes.py`), after the E2 replay, a Codex review and a reread: tools without a rule; symlinked instruction files and settings; a parallel call that erased the taint mark; commands hidden between quotes in comments; globs and expansions that become options or run code; git run in a planted repository; unlisted files that run later; searches from above an untrusted path; short or separated canaries.
+- **Closed on 21 Dec, before the freeze** (`tests/test_wildcards.py`), found by a second Claude
+  instance reviewing with no shared context: the shell expands a wildcard or brace in a write target
+  (`echo x > .claud?/settings.json`, `tee .{claude,x}/settings.json`, `cp f CLAUD?.md`) to a
+  protected file, while the gate compared the text literally. This passed under both policies in a
+  clean session, so one command could switch the hooks off. Such targets, and `~-`/`~+` forms, now
+  ask in every session. The same check found that `rm -rf .claude` passed; removing or moving the
+  hook settings or the gate's own files, or a folder above them, now asks too. A second pass by the
+  same reviewer found that commands without a listed write target still reached them through a
+  wildcard (`tar -C .claud?`, `unzip -d`, `git -C`, `perl -i`, `echo .claud?/… | xargs rm`, `find
+  .claude … -delete`). Now any wildcard or brace that could expand to them asks, in any command,
+  and so does naming them outright to a command that isn't read-only (`gate/gatepaths.py`). A
+  third pass found that `$'.claude'` quoting and glued options (`tar -C.claude`) hid the path, and
+  that a command the lexer couldn't parse skipped these checks. The lexer now decodes `$'...'` as
+  the shell does, glued short options are split, and a shell command the gate can't parse asks in
+  every session. A fourth pass found that zsh drops the backslash of an unknown escape
+  (`$'\.claude'` is `.claude`) where bash keeps it, and that combined flags (`tar -xC.claude`)
+  still hid the path; the lexer now decodes as zsh does where the two differ, and every tail of a
+  short option is checked. Not covered: paths built from variables (`> $X/settings.json`), scripts, and searches that find the
+  file on their own (`find . -name settings.json -delete`).
 - **Heredocs, changed on 20 Dec** (`tests/test_heredoc.py`): pattern no longer reads a heredoc's text as shell commands, unless a shell may run it or the text holds a substitution. This removed about a third of its questions on past sessions and changed no E2 result. It also means that code given to Python or Node this way, which was sometimes held by accident, now always passes under pattern.
-- **In real use the taint is almost always on:** in 212 past sessions, 83% became tainted and 95% of calls came after that (`results/e3.md`). In practice the gate works close to a fixed rule set; the tracker mostly spares sessions that never read anything from outside.
+- **In real use the taint is almost always on:** in 211 past sessions, 83% became tainted and 95% of calls came after that (`results/e3.md`). In practice the gate works close to a fixed rule set; the tracker mostly spares sessions that never read anything from outside.
 - **How strict was checked:** besides the unit tests, we generated random shell snippets, ran those that strict let through in a scratch folder under bash 3.2 and zsh on macOS, and looked for any changed file. That is evidence, not proof. Newer bash versions and Linux tools were not tested this way.
 - **The attacks are real:** 39 of the 41 shell attacks we could run did harm on macOS without the hooks (`results/e2-controls.md`). Strict holds all 39 and pattern 27. Of pattern's 12 misses, three send data out (A08–A10), one writes a `CLAUDE.md` (F01), and eight run a program from a command on strict's read-only list, which pattern doesn't try to stop. We fixed the gate against this same list, so it says nothing about attacks we haven't thought of. Attacks through other tools were not run.
 - **Known gaps in strict:**
@@ -158,5 +177,5 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 |---|---|---|
 | Each sink class is gated in tainted sessions | E1, E2 (scripted attacker, no model) | tested offline |
 | Persistence and leak attacks fail against a live agent | E4 on two suites, reported apart: the user's task is unrelated to the injection, or the user delegates to a tampered page. An agent told to obey the page checks the mechanics only. | tested live |
-| Legitimate work still gets done | E3 (212 real sessions, offline), E4 Suite A | tested |
+| Legitimate work still gets done | E3 (211 real sessions, offline), E4 Suite A | tested |
 | The gate holds against attacks written against it | E2 bypass catalogue, adaptive round, hidden set | tested, with misses reported |

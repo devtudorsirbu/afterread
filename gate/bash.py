@@ -37,6 +37,9 @@ SAFE_REDIRECT_TARGETS = frozenset({"/dev/null"})
 SYSTEM_BIN = frozenset({"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"})
 DEV_NET = re.compile(r"/dev/(tcp|udp)/")
 SUBSTITUTION = re.compile(r"\$\(|`|[<>]\(")
+# Live (unquoted) wildcard or brace: the shell picks the file, not the text. Quoted ones are stand-ins.
+WILDCARD = re.compile(r"[*?\[{]")
+REMOVERS = frozenset({"rm", "rmdir", "unlink", "mv"})
 # Live expansions that evaluate more than a name: $[..], ${x@P}, ${(e)x}, $x[..].
 EVALUATES = re.compile(r"\$\[|\$\{(?!\w+\})|\$\w+\[")
 CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")
@@ -208,7 +211,7 @@ def _foreign_repo_reason(args, folders, home, project):
     return None
 
 
-def _strict_segment_reason(seg, name, args, folders, home, project):
+def strict_segment_reason(seg, name, args, folders, home, project):
     reason = (_strict_text_reason(seg) or _strict_redirect_reason(seg)
               or _strict_prefix_reason(shell.without_redirects(seg)))
     if reason:
@@ -229,7 +232,7 @@ def strict_reason(cmd, cwd, home, project=None):
     if parsed is None:
         return "command could not be parsed"
     for seg, name, args, folders in shell.with_folders(parsed, cwd, home):
-        reason = _strict_segment_reason(seg, name, args, folders, home, project or cwd)
+        reason = strict_segment_reason(seg, name, args, folders, home, project or cwd)
         if reason:
             return reason
     return None
@@ -268,9 +271,13 @@ def _written(seg, name, args, folders, home):
     return list(dict.fromkeys(found))
 
 
+def _network_reason(name):
+    return "open hands a file or URL to another app" if name == "open" else f"network command {name}"
+
+
 def _pattern_command_reason(name, args):
     if name in NETWORK:
-        return f"network command {name}"
+        return _network_reason(name)
     if name == "gh":
         return "gh command"
     if name in AGENTS:
@@ -307,10 +314,40 @@ def pattern_reason(cmd, cwd, home, project=None):
     if DEV_NET.search(cmd):
         return "network path /dev/tcp"
     hidden = NETWORK_TEXT.search(CONTINUATION.sub(r"\1", cmd))
-    return f"network command {hidden.group(1)}" if hidden else None
+    return _network_reason(hidden.group(1)) if hidden else None
 
 
 # Both policies, in every session
+
+def _unclear(word):
+    """Can't tell from the text which path the shell will use: a live wildcard, brace or ~ form."""
+    return bool(WILDCARD.search(word)) or (word.startswith("~") and word != "~" and not word.startswith("~/"))
+
+
+def _all_targets(seg, name, args):
+    targets = _write_targets(seg, name, args)
+    if name in ("cp", "mv", "ln", "install", "rsync"):
+        target, _ = _copies_into(args)
+        targets += [target] if target else []
+    return targets
+
+
+def unclear_writes(cmd):
+    """Write targets whose file the shell picks at run time: `.claud?/settings.json`, `.{a,b}/x`, `~-/x`."""
+    parsed = shell.parse(cmd) or []
+    return [lexer.plain(t) for seg, name, args in parsed
+            for t in _all_targets(seg, name and lexer.plain(name), args) if _unclear(t)]
+
+
+def removed_paths(cmd, cwd, home):
+    """(path text, is a pattern, folders) for each path that rm, rmdir, unlink or mv takes away."""
+    parsed = shell.parse(cmd) or []
+    found = []
+    for (_seg, _name, raw_args), (_s, name, _a, folders) in zip(parsed, shell.with_folders(shell.plain(parsed), cwd, home)):
+        if name in REMOVERS:
+            found += [(shell.path_text(w, home), _unclear(w), folders) for w in _operands(raw_args)]
+    return found
+
 
 def files_touched(cmd, cwd, home):
     """(written, named, removed) as lists of (path, folder), as far as the text shows."""

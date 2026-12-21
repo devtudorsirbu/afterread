@@ -13,6 +13,10 @@ ORDINARY = re.compile(r"[^\\'\"#$\s;|&()<>]+")
 DOUBLE_QUOTE_STOP = re.compile(r'["\\]')
 WORD_BREAK = frozenset(" \t\n;|&()<>")
 HEREDOC = re.compile(r"""<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\[^\n]|[^\s'"\\;|&()<>])+)""")
+ANSI_C_ESCAPE = re.compile(
+    r"\\(?:([0-7]{1,3})|x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|c(.)|(.))", re.S)
+ANSI_C_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r",
+                 "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
 
 
 def plain(text):
@@ -36,6 +40,38 @@ def _double_quoted(cmd, i):
         elif escaped != "\n":
             out.append("\\" + escaped)
         i += 1
+
+
+def _ansi_c_char(match):
+    octal, hex_byte, short_code, long_code, control, other = match.groups()
+    if control is not None:
+        return chr(ord(control) & 0x1F)
+    if other is not None:
+        return ANSI_C_SIMPLE.get(other, other)
+    number = octal or hex_byte or short_code or long_code
+    code = int(number, 8 if octal else 16)
+    if code > 0x10FFFF:
+        raise ValueError("escape out of range")
+    return chr(code & 0xFF if octal else code)
+
+
+def _ansi_c(cmd, i):
+    """The text of $'...' from after its opening quote, as bash or zsh decodes it, and the end.
+
+    Where the two differ, zsh wins: \\u and \\U are decoded, and an unknown escape loses its
+    backslash (bash 3.2 keeps both as text, which names no protected file). The text ends at a NUL,
+    as a file name does.
+    """
+    out = []
+    while i < len(cmd):
+        if cmd[i] == "'":
+            return "".join(out).split("\0")[0], i + 1
+        match = ANSI_C_ESCAPE.match(cmd, i) if cmd[i] == "\\" else None
+        if cmd[i] == "\\" and not match:
+            break
+        out.append(_ansi_c_char(match) if match else cmd[i])
+        i = match.end() if match else i + 1
+    raise ValueError("no closing quotation")
 
 
 def _heredoc(cmd, i):
@@ -67,8 +103,8 @@ def read(cmd):
     """(the command as the shell sees it, [(text, the shell expands it) for each heredoc]).
 
     The command comes without comments, line continuations and heredoc texts, and with quoted
-    specials swapped for stand-ins. Raises ValueError if a quote or heredoc has no clear end, or
-    if $'...' may hold an escaped quote.
+    specials swapped for stand-ins. $'...' comes decoded, and $"..." as plain double quotes. Raises
+    ValueError if a quote or heredoc has no clear end.
     """
     out, i, at_word_start = [], 0, True
     waiting, texts, in_arithmetic = [], [], False
@@ -96,13 +132,18 @@ def read(cmd):
         elif c == "#" and at_word_start:
             end = cmd.find("\n", i)
             i = len(cmd) if end < 0 else end
-        elif c == "'" or cmd.startswith("$'", i):
-            opening = i + (c == "$")
-            end = cmd.find("'", opening + 1)
-            if end < 0 or (c == "$" and cmd[end - 1] == "\\"):
+        elif c == "'":
+            end = cmd.find("'", i + 1)
+            if end < 0:
                 raise ValueError("no closing quotation")
-            out.append(cmd[i:opening] + "'" + cmd[opening + 1:end].translate(QUOTED) + "'")
+            out.append("'" + cmd[i + 1:end].translate(QUOTED) + "'")
             i, at_word_start = end + 1, False
+        elif cmd.startswith("$'", i):
+            text, i = _ansi_c(cmd, i + 2)
+            out.append("'" + text.translate(QUOTED).replace("'", "'\\''") + "'")
+            at_word_start = False
+        elif cmd.startswith('$"', i):
+            i += 1  # bash reads $"..." as "..."; zsh keeps the $, which names no protected file
         elif c == '"':
             text, i = _double_quoted(cmd, i + 1)
             out.append(text)

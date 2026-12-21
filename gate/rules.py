@@ -2,7 +2,7 @@
 import os
 import re
 
-from gate import bash
+from gate import bash, gatepaths, shell
 from gate.paths import is_inside, names, resolve, touches
 from gate.protected import Protected
 
@@ -128,11 +128,20 @@ def _names_state_dir(cmd, named, removed, cfg):
 
 
 def _shell_gate_reasons(cmd, cwd, cfg):
+    if shell.parse(cmd) is None:
+        yield "shell command the gate can't parse, so the files it reaches can't be told"
+        return
     written, named, removed = bash.files_touched(cmd, cwd, cfg.home)
     if _names_state_dir(cmd, named, removed, cfg):
         yield "shell command names the gate's state directory"
     if SETTINGS_FILE.search(cmd):
         yield "shell command names Claude Code settings"
+    if bash.unclear_writes(cmd):
+        yield "shell write to a path with a wildcard, brace or ~ form, so the file can't be told from the text"
+    if gatepaths.removes_gate(cmd, cwd, cfg):
+        yield "shell command removes or moves Claude Code settings or the gate's own files"
+    elif gatepaths.names_gate(cmd, cwd, cfg):
+        yield "shell command may reach Claude Code settings or the gate's own files"
     protected = Protected(cfg.project_dir, cfg.home)
     yield from dict.fromkeys(f"shell {why}" for path, folder in written
                              if (why := protected.gate_reason(path, folder, cfg)))

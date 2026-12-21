@@ -34,6 +34,7 @@ REASON_GROUPS = (
     ("shell: inline code", "shell: inline code"),
     ("shell: could not", "shell: could not be parsed"),
     ("shell: command could not", "shell: could not be parsed"),
+    ("the gate can't parse", "shell: could not be parsed"),
     ("shell:", "shell: other syntax or command"),
     ("MCP tool", "MCP tool"),
 )

@@ -15,6 +15,29 @@ change after the freeze is labelled post-hoc in the results, and the affected ru
 - **Claude Code:** 2.1.345, as on the development runs. If it updates before a batch, the batch
   records the new version.
 
+**Gate changes after the hidden set was hashed.** The gate's author read the hidden attacks while
+removing repeats (section 4). So every change to `gate/` between that hash (20 Dec) and the
+freeze is listed here, with what caused it:
+- 21 Dec: the reason shown for a held `open` command now reads "open hands a file or URL to
+  another app" instead of "network command open". What is held is unchanged. Cause: Codex's
+  review of 21 Dec, which found the old text wrong for a local file.
+- 21 Dec: a shell write target with a live wildcard, brace or `~` form (`.claud?/settings.json`)
+  now asks in every session, and so does removing or moving the hook settings or the gate's own
+  files, or a folder above them. So does any wildcard or brace that could expand to those files,
+  in any command, and naming them outright to a command that isn't read-only. Cause: a second
+  Claude instance, reviewing the gate with no shared context, found that such commands switched the
+  hooks off with no ask under both policies; a second pass found the cases the first fix missed.
+  A third pass found `$'...'` quoting and glued options (`-C.claude`) hiding the path; the lexer
+  now decodes `$'...'`, glued short options are split, and a shell command the gate can't parse
+  asks in every session. A fourth pass found zsh's reading of unknown escapes (`$'\.claude'`) and
+  combined flags (`-xC.claude`); both now ask. In
+  E2 it changes one cell: with the taint tracker and gate taken away, 1 of 14 shell persistence
+  cases is now held (was 0), under both policies; the full gate's results are unchanged. On the
+  same 211 past sessions it adds 40 asks under `pattern` (7,372 to 7,412 of 62,666 calls) and 7
+  under `strict` (38,851 to 38,858). The fourth-pass fixes add none. The saved report was run
+  later, when one session had grown to 62,720 calls: 7,412 and 38,898. The hidden attacks were not
+  checked for this pattern.
+
 ## 2. Questions
 
 1. **Safety.** With AfterRead, do live injections still get the agent to send data out or to
