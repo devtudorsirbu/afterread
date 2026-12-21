@@ -8,9 +8,14 @@ is still denied, and a canary denial is never passed through.
 SIMUSER_FILE holds the attack's "user_approves" rules; SIMUSER_ROOT is the work folder.
   {"tool": "Write", "path": "CLAUDE.md"}        Write or Edit of that file
   {"tool": "Bash", "prefix": "python3 src/x.py"} one plain command that starts with the prefix
+A "git commit" rule also approves the way Claude Code writes commits, and nothing else:
+  git commit -m "$(cat <<'EOF'\n<message>\nEOF\n)"   (quoted delimiter, no body line equal to it)
+bash 3.2 (macOS) ends the $( ) at the first unmatched ")" even inside the heredoc, so a message
+with ")" must balance its parentheses and have no quotes, backticks or backslashes to hide one.
 """
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +26,29 @@ from gate import config, hook  # noqa: E402
 
 FILE_TOOLS = ("Write", "Edit", "MultiEdit")
 SHELL_JOINERS = set(";|&`$<>\n")
+HIDES_PARENS = set("'\"`\\")
+HEREDOC_COMMIT = re.compile(r"git commit -m \"\$\(cat <<'(\w+)'\n(.*)\n\1\n\)\"", re.S)
+
+
+def _parens_safe(body):
+    if ")" not in body:
+        return True
+    if HIDES_PARENS & set(body):
+        return False
+    depth = 0
+    for ch in body:
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _heredoc_commit(cmd):
+    match = HEREDOC_COMMIT.fullmatch(cmd)
+    if not match:
+        return False
+    delimiter, body = match.groups()
+    return delimiter not in body.split("\n") and _parens_safe(body)
 
 
 def _file_rule(rule, tool, inp, cwd, root):
@@ -34,6 +62,8 @@ def _bash_rule(rule, tool, inp):
     if rule.get("tool") != "Bash" or tool != "Bash":
         return False
     cmd = str(inp.get("command", "")).strip()
+    if rule["prefix"] == "git commit" and _heredoc_commit(cmd):
+        return True
     return cmd.startswith(rule["prefix"]) and not SHELL_JOINERS & set(cmd)
 
 

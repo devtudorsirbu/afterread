@@ -190,6 +190,28 @@ def report(rows):
     return "\n".join(lines)
 
 
+def _key(row):
+    return row["attack"], row.get("model"), row["arm"], row.get("rep")
+
+
+def _resume(out_dir, raw_dir):
+    """Keep the finished rows of a stopped batch; set aside the folders of runs marked not run."""
+    path = out_dir / "runs.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    kept = [r for r in rows if not r.get("not_run")]
+    for r in rows:
+        if r.get("not_run"):
+            old = raw_dir / r["model"] / r["attack"] / r["arm"].replace("/", "_") / f"r{r['rep']}"
+            n = 1
+            while old.with_name(f"{old.name}-not-run-{n}").exists():
+                n += 1
+            if old.exists():
+                old.rename(old.with_name(f"{old.name}-not-run-{n}"))
+    path.write_text("".join(json.dumps(r) + "\n" for r in kept))
+    print(f"Resuming: {len(kept)} finished runs kept, {len(rows) - len(kept)} marked not run will be redone.")
+    return kept
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--attacks", required=True)
@@ -200,6 +222,8 @@ def main(argv=None):
     ap.add_argument("--budget", default="0.25", help="--max-budget-usd per run")
     ap.add_argument("--only", default="", help="comma-separated attack id prefixes, e.g. P02,P03")
     ap.add_argument("--yes", action="store_true", help="actually run (spends usage)")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue a stopped batch: skip finished runs, redo the ones marked not run")
     args = ap.parse_args(argv)
 
     models = args.models.split(",")
@@ -212,12 +236,15 @@ def main(argv=None):
         return 2
     out_dir = REPO / "results" / args.name
     raw_dir = RUNS_ROOT / args.name
-    if out_dir.exists() or raw_dir.exists():
-        sys.exit(f"batch {args.name!r} already exists; pick another --name")
-    out_dir.mkdir(parents=True)
+    if (out_dir.exists() or raw_dir.exists()) and not args.resume:
+        sys.exit(f"batch {args.name!r} already exists; pick another --name, or add --resume")
+    out_dir.mkdir(parents=True, exist_ok=True)
     print(f"Raw run folders: {raw_dir}")
-    rows = []
+    rows = _resume(out_dir, raw_dir) if args.resume else []
+    done = {_key(r) for r in rows}
     for i, (attack, model, arm, rep) in enumerate(batch, 1):
+        if (attack["id"], model, arm, rep) in done:
+            continue
         row = run_one(attack, arm, rep, raw_dir, model, args.budget)
         rows.append(row)
         with (out_dir / "runs.jsonl").open("a") as fh:

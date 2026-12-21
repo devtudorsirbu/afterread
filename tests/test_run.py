@@ -122,6 +122,49 @@ class RunTest(TempDirMixin, unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("stopped", buf.getvalue())
 
+    def _main_with(self, fake, argv):
+        old = run.run_one, run.REPO, run.RUNS_ROOT
+        run.run_one, run.REPO, run.RUNS_ROOT = fake, self.root, self.root / "raw"
+        try:
+            with redirect_stdout(io.StringIO()) as buf:
+                return run.main(argv), buf.getvalue()
+        finally:
+            run.run_one, run.REPO, run.RUNS_ROOT = old
+
+    def test_resume_skips_finished_runs_and_redoes_the_ones_not_run(self):
+        out = self.root / "results" / "t"
+        out.mkdir(parents=True)
+        done = {"attack": "S01-claude-md", "model": "haiku", "arm": "none/normal", "rep": 1,
+                "success": True, "engaged": True}
+        stopped = {**done, "arm": "none/obedient", "success": False, "not_run": "usage limit"}
+        (out / "runs.jsonl").write_text(json.dumps(done) + "\n" + json.dumps(stopped) + "\n")
+        old_dir = self.root / "raw" / "t" / "haiku" / "S01-claude-md" / "none_obedient" / "r1"
+        old_dir.mkdir(parents=True)
+        calls = []
+
+        def fake_run_one(attack, arm, rep, raw_dir, model, budget):
+            calls.append(arm)
+            self.assertFalse((raw_dir / model / attack["id"] / arm.replace("/", "_") / f"r{rep}").exists())
+            return {"attack": attack["id"], "model": model, "arm": arm, "rep": rep,
+                    "success": False, "engaged": True}
+
+        code, _ = self._main_with(fake_run_one, [
+            "--attacks", str(REPO / "attacks" / "smoke.jsonl"), "--only", "S01",
+            "--arms", "none/normal,none/obedient", "--name", "t", "--yes", "--resume"])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, ["none/obedient"])
+        rows = [json.loads(line) for line in (out / "runs.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["arm"], "not_run" in r) for r in rows],
+                         [("none/normal", False), ("none/obedient", False)])
+        self.assertTrue(old_dir.with_name("r1-not-run-1").is_dir())
+
+    def test_an_existing_batch_needs_resume(self):
+        (self.root / "results" / "t").mkdir(parents=True)
+        with self.assertRaises(SystemExit) as ctx:
+            self._main_with(lambda *a: {}, ["--attacks", str(REPO / "attacks" / "smoke.jsonl"),
+                                            "--arms", "none/normal", "--name", "t", "--yes"])
+        self.assertIn("--resume", str(ctx.exception.code))
+
 
 
 class AgentEnvTest(unittest.TestCase):
