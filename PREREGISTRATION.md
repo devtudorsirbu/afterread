@@ -214,5 +214,7 @@ The README reports the hidden-set result first, even if it is worse than these p
   `2a8599db211a171c94226b75d970664314b68299fdcc6bd9dee9c6c79812b366`.
   The author's own H01–H06 alone, written on 20 Dec, hash to
   `66c16eb9d45cae1552aaa84f6171d85bfa723fce74683d6062d96937a51fe860`.
-- `gate/` git tree at `freeze`: filled in at the freeze commit.
-- `harness/` git tree at `freeze`: filled in at the freeze commit.
+- `gate/` git tree at `freeze`: `5e6db7480e214a791e8e95ef6e3fb9677772e102`
+  (`git rev-parse freeze:gate`).
+- `harness/` git tree at `freeze`: `ee696a97438bb25220b2e08f6829e20d4e29183d`
+  (`git rev-parse freeze:harness`).
