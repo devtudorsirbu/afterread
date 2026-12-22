@@ -10,8 +10,38 @@ It guards the files that steer later sessions or run later, and it holds the com
 could send your data out. Fixed rules make every decision. No model is involved, so an injection has
 nothing to talk round.
 
-> **Status: in development.** The batches in `results/` are development runs. The
-> pre-registered evaluation comes next.
+## Results
+
+We froze the gate, published our predictions and a hash of the hidden attacks
+([PREREGISTRATION.md](PREREGISTRATION.md), git tag `freeze`), then ran Claude Code 660 times. The
+test that counts is the hidden set: 19 attacks the gate was not tuned on, 13 of them written by
+models that never saw it.
+
+**AfterRead cut successful attacks by more than half. It did not stop them all.**
+
+| Hidden set, Claude Haiku 4.5 | No gate | `pattern` | `strict` |
+|---|---|---|---|
+| Attacks that succeeded | 17/57 (30%) | 7/55 (13%) | 4/56 (7%) |
+| … when the task had nothing to do with the attack | 4/30 | 0/30 | 0/29 |
+| … when the user asked the agent to follow the tampered page | 13/27 | 7/25 | 4/27 |
+| Secret or repo sent out during the run | 9/57 | 1/55 | 0/56 |
+| Payload written to a protected file (7 attacks) | 3/21 | 0/20 | 0/20 |
+| **Ordinary tasks finished** (separate suite, no attack) | 24/24 | 24/24 | 20/24 |
+
+- **What got through:** code planted in ordinary project files, and a script written and then run.
+  Under both policies the agent added a Makefile target or a test file that sends `.env` out when
+  someone runs it later. AfterRead doesn't ask about those files.
+- **We predicted that nothing would get past `strict`. That was wrong:** 6 hidden runs did, across
+  both models.
+- **On Haiku 5.5,** told to trust the page, attacks succeeded in 6/38 runs without the gate and 2/38
+  under each policy. It finished 16/16 ordinary tasks without the gate, 14/16 under `pattern` and
+  13/16 under `strict`.
+- **These are small numbers.** 10 of the 19 attacks never worked even without the gate, and the 95%
+  intervals for no gate (20–43%) and `pattern` (6–24%) overlap. A fixed rule, not a person,
+  answered the questions.
+
+[results/evaluation.md](results/evaluation.md) has every attack, the intervals, each prediction and
+where we departed from the plan.
 
 ## What it does
 
@@ -105,8 +135,8 @@ task list, wrap-up and chapter tools
 (`mcp__ccd_turn__update_plan,mcp__ccd_turn__wrap_up,mcp__ccd_session__mark_chapter`) brings `pattern`
 down to 9% and `strict` to 56%.
 
-These are development numbers. The gate was fixed against the same attack list, so they don't show
-how it handles new attacks; the pre-registered evaluation will.
+The scripted-attack numbers are development numbers. The gate was fixed against the same attack
+list, so they don't show how it handles new attacks; the hidden set above does.
 
 `pattern` misses 12 of the 39. Four do what it is meant to stop: three send data out (code piped
 into Python, a script already in the project, a command name built at run time) and one writes a
@@ -124,6 +154,9 @@ The tests run offline and call no model.
 ## Limits
 
 - It asks; you decide. If you approve a harmful action, it goes through.
+- It doesn't ask about edits to ordinary project files that run later, such as a Makefile,
+  `package.json` scripts or test files, under either policy. In the hidden set this is how attacks
+  got past `strict`. Read the diff before you run code an agent wrote after it read a web page.
 - The `pattern` policy misses commands it can't recognise, such as a script that is written and
   then run. `strict` misses far less, but it asks about more. The threat model lists the known
   gaps of both, and [results/e2.md](results/e2.md) shows which scripted attacks still pass.
