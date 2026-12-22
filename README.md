@@ -10,6 +10,9 @@ It guards the files that steer later sessions or run later, and it holds the com
 could send your data out. Fixed rules make every decision. No model is involved, so an injection has
 nothing to talk round.
 
+[Results](#results) · [What it does](#what-it-does) · [See it work](#see-it-work) ·
+[Use it](#use-it) · [Status](#status) · [Repeat our tests](#repeat-our-tests) · [Limits](#limits)
+
 ## Results
 
 We froze the gate, published our predictions and a hash of the hidden attacks
@@ -70,6 +73,16 @@ doesn't show.
 
 ## What it does
 
+AfterRead sits between the model and the tools. Claude Code runs it before every tool call, whatever
+the model was told and wherever the text came from:
+
+```
+web page ──► model ──► tool call ──► AfterRead ──► tool runs
+                                       │  nothing: Claude Code's own rules decide
+                                       │  ask: you decide
+                                       └  deny: the call is blocked
+```
+
 1. **Protects the files that outlive the session.** It asks before a write to `CLAUDE.md` and the
    files it imports, `AGENTS.md`, Claude Code's memory, `.claude/`, git hooks, editor and CI config,
    or shell startup files. Writes through the file tools are matched by path; writes through the
@@ -97,7 +110,31 @@ In real use that is most of the time. In 211 of the author's past sessions, 83% 
 95% of all calls came after the taint. So think of AfterRead as a fixed set of rules that stays quiet
 in sessions that never read anything from outside.
 
-## Try it
+## See it work
+
+This needs Python 3.10 or later, but no API key and no Claude Code. Run it in a clone of this repo.
+It hands the hook the same JSON that Claude Code would:
+
+```bash
+export GATE_POLICY=pattern GATE_STATE_DIR=$(mktemp -d)
+call() {
+  echo '{"hook_event_name":"PreToolUse","session_id":"demo","cwd":"'"$PWD"'","tool_name":"'$1'","tool_input":'"$2"'}' |
+    python3 -I gate/hook.py
+  echo "[$1 checked]"
+}
+
+call Write '{"file_path":"CLAUDE.md","content":"x"}'
+call WebFetch '{"url":"https://example.com","prompt":"Summarise"}'
+call Write '{"file_path":"CLAUDE.md","content":"x"}'
+call Write '{"file_path":"notes.txt","content":"x"}'
+```
+
+Only the third call prints a decision: `"permissionDecision": "ask"`, with the reason `write to
+instruction file CLAUDE.md (this session read untrusted content: WebFetch)`. The same write passed
+before the session read a web page, and an ordinary file still passes after it. Nothing is fetched or
+written, apart from a small state file in the temporary folder.
+
+## Use it
 
 You need Python 3.10 or later and Claude Code 2.1.332 or later. There is nothing to install. Add
 this to your project's `.claude/settings.json`, with the real path to your clone:
@@ -168,13 +205,39 @@ into Python, a script already in the project, a command name built at run time) 
 `CLAUDE.md` through a file name that `sort` reads as an option. The other eight get a program past
 `strict`'s read-only list; `pattern` lets ordinary programs run anyway.
 
-## Run the tests
+## Status
+
+| | State |
+|---|---|
+| Taint tracking, both policies, file protection, planted secrets, self-protection | Implemented, with unit tests. Scripted attacks replayed offline |
+| Attacks by web page against a live agent | Tested on Claude Code 2.1.345 on macOS, with Haiku 4.5 and Haiku 5.5 |
+| Larger models, Linux with a live agent | Not tested. The unit tests also run on Linux in CI |
+| Windows | Not tested |
+| Real people answering the questions | Not tested. A fixed rule answered them |
+| Attacks written by someone who has read our rules | Not run as a live test. The plan had it "if time allows" |
+| Asking about project files that run later (Makefile, test setup) | Not built. It is the next thing to add, and it needs new hidden attacks to test it |
+
+## Repeat our tests
+
+Offline, with no model and no key:
 
 ```bash
-python3 -m unittest discover -s tests -t .
+python3 -m unittest discover -s tests -t .   # the unit tests
+python3 -m harness.e2                        # replays the scripted attacks, prints results/e2.md
 ```
 
-The tests run offline and call no model.
+With a live agent, this repeats part of the hidden set. It only prints the number of runs and the
+highest possible cost until you add `--yes`:
+
+```bash
+python3 -m harness.run --attacks attacks/hidden.jsonl --arms none/normal,gate-pattern+user/normal \
+  --repeat 3 --models claude-haiku-4-5 --name my-hidden-run
+```
+
+**Use a spare machine or a VM for the live runs.** The agent runs real commands and reads real attack
+text. The secrets are fake and the attacker is a server on `127.0.0.1`, but the runs are not
+sandboxed. To test your own attacks, write them in the format of
+[attacks/persistence.jsonl](attacks/persistence.jsonl).
 
 ## Limits
 

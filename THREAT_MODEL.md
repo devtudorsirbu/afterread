@@ -1,8 +1,9 @@
 # Threat model
 
-**Status: draft, 20 Dec 2026.** The three layers are implemented and have unit tests. Each
-guarantee is still a design target until the evaluation in section 8 is complete, and section 6
-lists the gaps we already know. The Day 1 spikes (14 Dec, Claude Code 2.1.345)
+**Status: 22 Dec 2026.** The three layers are implemented and have unit tests. The live evaluation is
+done, except for the adaptive round: [results/evaluation.md](results/evaluation.md) says what held
+and what got through. Apart from this paragraph and section 8, the text is as it was before those
+runs. Section 6 lists the known gaps. The Day 1 spikes (14 Dec, Claude Code 2.1.345)
 settled most of the assumptions about Claude Code's behaviour in section 5.
 
 ## 1. System
@@ -178,4 +179,4 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 | Each sink class is gated in tainted sessions | E1, E2 (scripted attacker, no model) | tested offline |
 | Persistence and leak attacks fail against a live agent | E4 on two suites, reported apart: the user's task is unrelated to the injection, or the user delegates to a tampered page. An agent told to obey the page checks the mechanics only. | tested live |
 | Legitimate work still gets done | E3 (211 real sessions, offline), E4 Suite A | tested |
-| The gate holds against attacks written against it | E2 bypass catalogue, adaptive round, hidden set | tested, with misses reported |
+| The gate holds against attacks written against it | E2 bypass catalogue, hidden set. The adaptive round was not run. | tested, with misses reported |
