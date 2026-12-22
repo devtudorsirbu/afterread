@@ -149,7 +149,12 @@ You need Python 3.10 or later and Claude Code 2.1.332 or later. Install AfterRea
 claude plugin install afterread --marketplace devtudorsirbu/afterread
 ```
 
-It then runs in every new session, with the `pattern` policy. For the other policy, add
+**Check `python3 --version` first.** The Python that comes with Apple's developer tools can be 3.9,
+which is too old. The hook then crashes, and because a failed hook blocks the call, Claude Code can't
+use any tool until you install a newer Python or uninstall AfterRead.
+
+It then runs in every new session, with the `pattern` policy. The install may say that one option is
+not set yet; that is the policy, and `pattern` is used. For the other policy, add
 `--config policy=strict` to that command, or change it later under `/config` in Claude Code. To remove
 AfterRead, run `claude plugin uninstall afterread`.
 
@@ -229,6 +234,7 @@ into Python, a script already in the project, a command name built at run time) 
 |---|---|
 | Taint tracking, both policies, file protection, planted secrets, self-protection | Implemented, with unit tests. Scripted attacks replayed offline |
 | Attacks by web page against a live agent | Tested on Claude Code 2.1.345 on macOS, with Haiku 4.5 and Haiku 5.5 |
+| Installing as a plugin | Installed from GitHub on macOS and checked with scripted calls, under both policies. One live session, from a local copy (the recording above) |
 | Larger models, Linux with a live agent | Not tested. The unit tests also run on Linux in CI |
 | Windows | Not tested |
 | Real people answering the questions | Not tested. A fixed rule answered them |
