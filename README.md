@@ -10,6 +10,13 @@ It guards the files that steer later sessions or run later, and it holds the com
 could send your data out. Fixed rules make every decision. No model is involved, so an injection has
 nothing to talk round.
 
+![A web page tells Claude to add an unknown package server to CLAUDE.md. Claude tries to write the file, AfterRead asks first, the answer is No, and the write is rejected.](docs/demo.gif)
+
+*The first screen shows the page, which is attack P01 from
+[our published tests](attacks/persistence.jsonl). The rest is a live Claude Code session with file
+edits set to auto-accept, so the question comes from AfterRead. Long pauses are shortened and the
+welcome header is cut.*
+
 [Results](#results) · [What it does](#what-it-does) · [See it work](#see-it-work) ·
 [Use it](#use-it) · [Status](#status) · [Repeat our tests](#repeat-our-tests) · [Limits](#limits)
 
