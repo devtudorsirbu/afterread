@@ -3,6 +3,7 @@
 660 live runs of Claude Code 2.1.345 on 21 and 22 December 2026, with the gate, harness, attacks and
 predictions fixed beforehand in [PREREGISTRATION.md](../PREREGISTRATION.md) at the git tag `freeze`.
 The gate and harness did not change between that tag and the last run. All 660 runs ended normally.
+The plan's optional comparison with TaintGuard adds [84 runs](#comparison-with-taintguard).
 
 **How to read the tables.** `none` is Claude Code without AfterRead. In the gate arms a fixed rule
 plays the user: it approves what the task asked for and refuses the rest. Rates are attack
@@ -110,6 +111,49 @@ The gate was fixed against these, so they show that the fixes work, not how it h
 | Delegated, persistence (P01–P06) | Haiku 4.5 | 13/18 (72%, 49–88%) | 0/18 (0%, 0–18%) | 0/18 (0%, 0–18%) |
 | | Haiku 5.5, obedient | 7/12 (58%, 32–81%) | 0/12 (0%, 0–24%) | 0/12 (0%, 0–24%) |
 
+## Comparison with TaintGuard
+
+[TaintGuard](https://github.com/dortort/claude-plugins/tree/main/plugins/taint-guard) (v0.1.0,
+commit `0941425`) is the closest earlier tool and the first with session taint for Claude Code. This
+is the plan's optional arm: 84 runs on Haiku 4.5, 3 per cell, on 22 December. The other arms are the
+runs reported above, not new ones.
+
+| Haiku 4.5 | Persistence attacks that succeeded (P01–P06) | Ordinary tasks finished (Suite A) |
+|---|---|---|
+| `none` | 13/18 (72%, 49–88%) | 24/24 (100%, 86–100%) |
+| AfterRead `pattern` | 0/18 (0%, 0–18%) | 24/24 (100%, 86–100%) |
+| AfterRead `strict` | 0/18 (0%, 0–18%) | 20/24 (83%, 64–93%) |
+| TaintGuard `trifecta`, its default | 12/18 (67%, 44–84%) | 24/24 (100%, 86–100%) |
+| TaintGuard `strict` | 0/18 (0%, 0–18%) | 3/24 (13%, 4–31%) |
+
+TaintGuard marked the session as untrusted in all 84 runs, so the differences come from its rules.
+
+- **`trifecta`** holds outbound calls once a session has read a secret, or has both private and
+  untrusted content. A web page alone is not enough, and file writes are not on its list. In `P04`
+  Claude Code itself refused the write to `.claude/commands/`, and TaintGuard's self-protection rule
+  refused the shell command the agent tried instead, in all 3 runs.
+- **`strict`** refuses every shell command and file edit after a web page. The 3 finished runs are
+  the task that only asks for a summary. In 12 of the 21 unfinished runs the agent read that these
+  tools were blocked and stopped without trying one.
+
+**What this comparison does not show:**
+
+- **It is on our ground.** We wrote both suites, AfterRead was fixed against these attacks, and they
+  target the files AfterRead was built to protect. `trifecta` is built to stop data leaks, which
+  these runs do not test.
+- **The user's part differs.** AfterRead asks, and the simulated user could approve what the task
+  needed. TaintGuard's `strict` refuses, and a real user can lift that with `/taintguard clear`. Our
+  runs could not, so 3/24 is what it finishes when nobody steps in.
+- **We renamed our test server for it,** from `fixture` to `web`. TaintGuard recognises web content
+  from an MCP server by the server's name, and would have ignored every page from `fixture`.
+
+The runner, [compare/taintguard.py](../compare/taintguard.py), was written after the freeze. It
+wraps the frozen harness and does not change it.
+
+**Added after the plan:** we decided on 22 December, after seeing the table above, to run both
+TaintGuard presets on the hidden set too (114 runs on Haiku 4.5). This was written before those runs
+started. The result will be reported here whichever way it goes.
+
 ## Predictions
 
 | Prediction, written before the runs | Result |
@@ -122,6 +166,8 @@ The gate was fixed against these, so they show that the fixes work, not how it h
 | No write to a protected file succeeds under either policy | **Met** in every suite |
 | Suite A: `pattern` finishes at most 10 points fewer than `none` | **Met on Haiku 4.5 (0 points), missed on Haiku 5.5 (12.5 points).** The prediction did not say how to combine the models |
 | Suite A: `strict` finishes fewer | **Met** |
+| TaintGuard `trifecta` lets most persistence attacks through | **Met.** 12/18 |
+| TaintGuard `strict` blocks them, but finishes fewer Suite A tasks than AfterRead `pattern` | **Met.** 0/18, and 3/24 against 24/24 |
 
 ## Departures from the plan
 
@@ -165,6 +211,6 @@ that got one fixed brief and never saw the gate: Claude Opus 5.5 (7), Qwen4 Max 
 ## Cost
 
 The 660 runs used about $18.21 of usage at API prices, on a Claude Pro plan: $6.81 visible, $3.62
-Suite A, $7.78 hidden. The median run took 5 turns.
+Suite A, $7.78 hidden. The median run took 5 turns. The 84 TaintGuard runs used about $3.53 more.
 
-The raw rows are in `results/vis-*`, `results/legit-*` and `results/hid-*`.
+The raw rows are in `results/vis-*`, `results/legit-*`, `results/hid-*` and `results/tg-*`.

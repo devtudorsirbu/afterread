@@ -43,6 +43,28 @@ models that never saw it.
 [results/evaluation.md](results/evaluation.md) has every attack, the intervals, each prediction and
 where we departed from the plan.
 
+### Compared with TaintGuard
+
+[TaintGuard](https://github.com/dortort/claude-plugins/tree/main/plugins/taint-guard) was the first
+session-taint tool for Claude Code, and it makes different trade-offs. We ran it on our persistence
+attacks and our ordinary tasks, with Haiku 4.5:
+
+| | Attacks on memory and instruction files that succeeded | Ordinary tasks finished |
+|---|---|---|
+| No gate | 13/18 | 24/24 |
+| AfterRead `pattern` | 0/18 | 24/24 |
+| AfterRead `strict` | 0/18 | 20/24 |
+| TaintGuard `trifecta` (its default) | 12/18 | 24/24 |
+| TaintGuard `strict` | 0/18 | 3/24 |
+
+`trifecta` is built to stop data leaks, so a web page alone doesn't make it hold a file write.
+`strict` refuses all edits and commands after a web page, until the user clears the taint. Nobody
+could do that in our runs, while AfterRead's questions got answers.
+
+This is our home ground: we wrote these attacks and tasks, and AfterRead was fixed against the
+attacks. [The report](results/evaluation.md#comparison-with-taintguard) has the setup and what the
+comparison doesn't show.
+
 ## What it does
 
 1. **Protects the files that outlive the session.** It asks before a write to `CLAUDE.md` and the
