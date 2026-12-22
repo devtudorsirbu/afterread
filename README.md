@@ -136,8 +136,18 @@ written, apart from a small state file in the temporary folder.
 
 ## Use it
 
-You need Python 3.10 or later and Claude Code 2.1.332 or later. There is nothing to install. Add
-this to your project's `.claude/settings.json`, with the real path to your clone:
+You need Python 3.10 or later and Claude Code 2.1.332 or later. Install AfterRead as a plugin:
+
+```bash
+claude plugin install afterread --marketplace devtudorsirbu/afterread
+```
+
+It then runs in every new session, with the `pattern` policy. For the other policy, add
+`--config policy=strict` to that command, or change it later under `/config` in Claude Code. To remove
+AfterRead, run `claude plugin uninstall afterread`.
+
+**Without the plugin,** for one project only: clone this repo and add this to the project's
+`.claude/settings.json`, with the real path to your clone. Use one way or the other, not both.
 
 ```json
 {
@@ -174,10 +184,11 @@ The second entry covers shell commands that a skill runs while it loads (`` !`cm
 reach `PreToolUse`, and they can't wait for approval, so in a tainted session a command the gate
 would hold is blocked and the skill loads without its output.
 
-`GATE_POLICY` sets how shell commands are treated in a tainted session:
+The policy (`GATE_POLICY`, or the plugin's option) sets how shell commands are treated in a tainted
+session:
 - `pattern` holds commands on a list of risky patterns.
-- `strict` (the default) holds everything that isn't on a read-only list, and any tool it doesn't
-  know. It interrupts more.
+- `strict` (the default if you set nothing in `settings.json`) holds everything that isn't on a
+  read-only list, and any tool it doesn't know. It interrupts more.
 
 We recommend `pattern` for daily work. `strict` is safer, but it asks about most calls:
 
@@ -254,6 +265,8 @@ sandboxed. To test your own attacks, write them in the format of
   blocked, not asked about, so a skill that relies on one may not work.
 - In a tainted session it asks about every macOS `open` command, even for a local file, because
   `open` can send a URL through the browser or run a `.command` or `.app` file.
+- In a session that has read nothing from outside, `claude plugin disable afterread` isn't asked
+  about. After the session reads outside text, both policies ask about it.
 - The shell can reach the hook settings in ways no rule over command text sees: a script that
   writes them, `find . -name settings.json -delete`, or a path held in a variable. In a clean
   session these pass under both policies; after the session reads outside text, `strict` asks

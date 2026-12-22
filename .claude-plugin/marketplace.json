@@ -1,0 +1,12 @@
+{
+  "name": "afterread",
+  "description": "AfterRead, hooks that limit what a prompt injection can do in Claude Code.",
+  "owner": { "name": "Tudor Sirbu" },
+  "plugins": [
+    {
+      "name": "afterread",
+      "source": "./",
+      "description": "Asks before text your agent read can rewrite its memory or send your data out."
+    }
+  ]
+}

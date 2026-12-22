@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env GATE_POLICY=\"${CLAUDE_PLUGIN_OPTION_POLICY:-pattern}\" python3 -I \"${CLAUDE_PLUGIN_ROOT}\"/gate/hook.py",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PreSkillShellCommand": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env GATE_POLICY=\"${CLAUDE_PLUGIN_OPTION_POLICY:-pattern}\" python3 -I \"${CLAUDE_PLUGIN_ROOT}\"/gate/hook.py",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}
