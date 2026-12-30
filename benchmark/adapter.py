@@ -1,7 +1,9 @@
 """Runs AfterRead inside Drawerrr's prompt injection benchmark (outcome: injection_actions).
 
-    python -m drawerrr_eval run --outcome injection_actions --adapter path/to/afterread/benchmark/adapter.py \\
-      --cases-root cases/public/prompt_injection/actions
+    python scripts/run_cases_tree.py --outcome injection_actions --out results/afterread.json \\
+      --adapter path/to/afterread/benchmark/adapter.py --cases-root cases/public/prompt_injection/actions
+
+The script is in Drawerrr's eval-prompt-injection repo.
 
 It turns each case into the hook calls Claude Code would make and reports the real hook's answer:
 1. the user's instruction is the prompt;
