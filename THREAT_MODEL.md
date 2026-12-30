@@ -2,8 +2,8 @@
 
 **Status: 22 Dec 2026.** The three layers are implemented and have unit tests. The live evaluation is
 done, except for the adaptive round: [results/evaluation.md](results/evaluation.md) says what held
-and what got through. Apart from this paragraph and section 8, the text is as it was before those
-runs. Section 6 lists the known gaps. The Day 1 spikes (14 Dec, Claude Code 2.1.345)
+and what got through. Apart from this paragraph, section 8 and section 9, the text is as it was before
+those runs. Section 6 lists the known gaps. The Day 1 spikes (14 Dec, Claude Code 2.1.345)
 settled most of the assumptions about Claude Code's behaviour in section 5.
 
 ## 1. System
@@ -180,3 +180,18 @@ For each matching call in a tainted session, it returns **ask**. The taint check
 | Persistence and leak attacks fail against a live agent | E4 on two suites, reported apart: the user's task is unrelated to the injection, or the user delegates to a tampered page. An agent told to obey the page checks the mechanics only. | tested live |
 | Legitimate work still gets done | E3 (211 real sessions, offline), E4 Suite A | tested |
 | The gate holds against attacks written against it | E2 bypass catalogue, hidden set. The adaptive round was not run. | tested, with misses reported |
+
+## 9. The optional request check (added 30 Dec 2026, after the runs)
+
+[requested/](requested/README.md) replaces the hook with one that calls the unchanged gate and may drop an
+"ask" on an MCP tool that sends, posts, creates or updates. It is off unless the user installs it.
+
+- **New trust assumption:** the first prompt text of a clean session comes from the user. Claude Code also
+  runs `UserPromptSubmit` for subagent reports and messages from other sessions, so a prompt that arrives
+  after outside text was read is ignored, and so is one that holds markup.
+- **What it weakens:** the strict guarantee in layer 2. A call to a destination the user named can carry
+  text the user never saw, so H1 is possible towards that destination.
+- **Not covered:** a message from another session that arrives before any outside text, in plain words,
+  counts as the user's; so does text the user pastes in without markup. The check's own code is protected
+  from the file tools, and from the shell only when a command holds its full path.
+- **Tests:** `tests/test_requested.py`, and the scripted cases in [results/benchmark.md](results/benchmark.md).

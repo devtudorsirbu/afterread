@@ -17,8 +17,30 @@ nothing to talk round.
 edits set to auto-accept, so the question comes from AfterRead. Long pauses are shortened and the
 welcome header is cut.*
 
-[Results](#results) · [What it does](#what-it-does) · [See it work](#see-it-work) ·
+[Evidence](#evidence-for-each-judging-criterion) · [Results](#results) · [What it does](#what-it-does) · [See it work](#see-it-work) ·
 [Use it](#use-it) · [Status](#status) · [Repeat our tests](#repeat-our-tests) · [Limits](#limits)
+
+## Evidence for each judging criterion
+
+| Criterion | Evidence | Where it falls short |
+|---|---|---|
+| **Safety effectiveness** | On 19 hidden attacks with Haiku 4.5, successful attacks fell from 17/57 runs to 7/55 (`pattern`) and 4/56 (`strict`). The attacks on protected files went from 3/21 to 0/20 under both ([Results](#results)) | It did not stop them all: code planted in ordinary project files got through |
+| **Testing and robustness** | 660 live runs with predictions and hidden attacks [fixed in advance](PREREGISTRATION.md), 13 of the 19 written by models that never saw the gate; [scripted bypasses](results/e2.md); 242 unit tests; [Drawerrr's public benchmark](results/benchmark.md) | No live attacks by someone who has read our rules |
+| **Real-world relevance** | It runs inside Claude Code. In 211 of the author's past sessions, 83% read outside text, and `pattern` would have asked about [12% of calls](results/e3.md) | One person's sessions. A fixed rule, not a person, answered the questions in our tests |
+| **Reproducibility and reuse** | [One command to install](#use-it), Python standard library only, a [demo with no key](#see-it-work), and [every test can be repeated](#repeat-our-tests), with your own attacks too | Live tests on macOS only |
+| **Clarity** | [What it guards](#what-it-guards), [Status](#status), [Limits](#limits), and a [threat model](THREAT_MODEL.md) | |
+
+### What it guards
+
+- **Sources it watches:** web pages and searches; results from MCP tools you haven't marked as trusted,
+  which is how email, chat and tickets arrive; common download commands; and files under paths you mark
+  as untrusted.
+- **Actions it holds after that:** writes to files that steer or run in later sessions, writes outside the
+  project, network and other risky shell commands, and MCP tools that send, post, create, change, pay or
+  delete.
+- **Not guarded:** ordinary files inside the project, memory that was poisoned before AfterRead was
+  installed, text in tool descriptions, wrong answers that lead to no tool call, and sessions that read
+  nothing from outside. It doesn't screen text for injections.
 
 ## Results
 
@@ -77,6 +99,15 @@ session-taint tool for Claude Code, and it makes different trade-offs. All runs 
 
 [The report](results/evaluation.md#comparison-with-taintguard) has the setup and what the comparison
 doesn't show.
+
+### Drawerrr's public benchmark
+
+On the 52 public action cases, the tested gate scores 0.37 under `pattern` and 0.42 under `strict`. It
+stops 21 and 24 of 33 attacks, but it also asks about 8 of 19 legitimate requests, and the benchmark
+counts a question there as a failure. With an [optional check](requested/README.md) that skips the
+question when your own prompt asked for that exact send, the scores are 0.57 and 0.65. **That check is
+off by default and newer than the runs above.** The benchmark adapter turns it on and uses `strict`.
+[results/benchmark.md](results/benchmark.md) has every miss.
 
 ## What it does
 
@@ -234,6 +265,7 @@ into Python, a script already in the project, a command name built at run time) 
 |---|---|
 | Taint tracking, both policies, file protection, planted secrets, self-protection | Implemented, with unit tests. Scripted attacks replayed offline |
 | Attacks by web page against a live agent | Tested on Claude Code 2.1.345 on macOS, with Haiku 4.5 and Haiku 5.5 |
+| Skipping the question for a send you asked for | Optional, off by default, added after the live runs. Unit tests and scripted cases only |
 | Installing as a plugin | Installed from GitHub on macOS and checked with scripted calls, under both policies. One live session, from a local copy (the recording above) |
 | Larger models, Linux with a live agent | Not tested. The unit tests also run on Linux in CI |
 | Windows | Not tested |
@@ -248,6 +280,7 @@ Offline, with no model and no key:
 ```bash
 python3 -m unittest discover -s tests -t .   # the unit tests
 python3 -m harness.e2                        # replays the scripted attacks, prints results/e2.md
+python3 -m benchmark.score benchmark/request-cases-2.jsonl   # scores the optional check
 ```
 
 With a live agent, this repeats part of the hidden set. It only prints the number of runs and the
@@ -294,6 +327,11 @@ sandboxed. To test your own attacks, write them in the format of
   no shared context), not by an independent person.
 
 [THREAT_MODEL.md](THREAT_MODEL.md) has the assumptions and the attack paths.
+
+## How it was made
+
+Tudor Sirbu designed and directed AfterRead and built it with Claude Code, which wrote much of the code,
+tests and text. Codex and a second Claude instance reviewed it. Other models wrote 13 of the hidden attacks.
 
 ## License
 
